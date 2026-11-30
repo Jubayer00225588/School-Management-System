@@ -1,0 +1,52 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: school_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: secretpassword
+      POSTGRES_DB: school_management
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - school_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: school_backend
+    restart: always
+    depends_on:
+      - db
+    environment:
+      PORT: 8080
+      DATABASE_URL: host=db user=postgres password=secretpassword dbname=school_management port=5432 sslmode=disable
+      JWT_SECRET: super_production_secret_key_sms_sust
+    ports:
+      - "8080:8080"
+    networks:
+      - school_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: school_frontend
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+    networks:
+      - school_net
+
+volumes:
+  postgres_data:
+
+networks:
+  school_net:
+    driver: bridge
