@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"net/http"
-	"strconv"
 
 	"school-management-backend/database"
 	"school-management-backend/models"
@@ -36,13 +35,35 @@ func (ctrl *StudentController) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": student})
 }
 
-// 2. Get All Students
+// 2. Get All Students (Fixed Search, Filter & Consistent Ordering)
 func (ctrl *StudentController) GetAll(c *gin.Context) {
-	classID, _ := strconv.Atoi(c.Query("class_id"))
-	sectionID, _ := strconv.Atoi(c.Query("section_id"))
+	classID := c.Query("class_id")
+	sectionID := c.Query("section_id")
+	search := c.Query("search")
 
-	students, err := ctrl.studentService.GetAllStudents(uint(classID), uint(sectionID))
-	if err != nil {
+	var students []models.Student
+	query := database.DB.
+		Preload("User").
+		Preload("Class").
+		Preload("Section").
+		Joins("LEFT JOIN users ON users.id = students.user_id")
+
+	if classID != "" {
+		query = query.Where("students.class_id = ?", classID)
+	}
+	if sectionID != "" {
+		query = query.Where("students.section_id = ?", sectionID)
+	}
+	if search != "" {
+		searchPattern := "%" + search + "%"
+		query = query.Where(
+			"users.name ILIKE ? OR students.admission_no ILIKE ? OR students.roll_no ILIKE ? OR students.guardian_phone ILIKE ?",
+			searchPattern, searchPattern, searchPattern, searchPattern,
+		)
+	}
+
+	// আপডেট করার পরেও যেন সিরিয়াল এলোমেলো না হয়, তাই ফিক্সড অর্ডার দেওয়া হলো
+	if err := query.Order("students.class_id ASC, students.section_id ASC, students.roll_no ASC, students.id ASC").Find(&students).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
 		return
 	}
@@ -50,7 +71,7 @@ func (ctrl *StudentController) GetAll(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": students})
 }
 
-// 3. Update Student
+// 3. Update Student (Fixed Phone Number, Admission No & Name Update)
 func (ctrl *StudentController) Update(c *gin.Context) {
 	id := c.Param("id")
 	var student models.Student
@@ -61,6 +82,7 @@ func (ctrl *StudentController) Update(c *gin.Context) {
 
 	var updateData struct {
 		Name          string `json:"name"`
+		AdmissionNo   string `json:"admission_no"`
 		RollNo        string `json:"roll_no"`
 		ClassID       uint   `json:"class_id"`
 		SectionID     uint   `json:"section_id"`
@@ -74,65 +96,64 @@ func (ctrl *StudentController) Update(c *gin.Context) {
 		return
 	}
 
+	// নির্দিষ্ট ফিল্ডগুলো ম্যাপ আকারে আপডেট করা যাতে ফোন নম্বর বা অন্য ফিল্ড বিকৃত না হয়
+	updates := map[string]interface{}{
+		"guardian_name":  updateData.GuardianName,
+		"guardian_phone": updateData.GuardianPhone,
+		"address":        updateData.Address,
+	}
+
+	if updateData.AdmissionNo != "" {
+		updates["admission_no"] = updateData.AdmissionNo
+	}
 	if updateData.RollNo != "" {
-		student.RollNo = updateData.RollNo
+		updates["roll_no"] = updateData.RollNo
 	}
 	if updateData.ClassID != 0 {
-		student.ClassID = updateData.ClassID
+		updates["class_id"] = updateData.ClassID
 	}
 	if updateData.SectionID != 0 {
-		student.SectionID = updateData.SectionID
+		updates["section_id"] = updateData.SectionID
 	}
-	if updateData.GuardianName != "" {
-		student.GuardianName = updateData.GuardianName
-	}
-	if updateData.GuardianPhone != "" {
-		student.GuardianPhone = updateData.GuardianPhone
-	}
-	if updateData.Address != "" {
-		student.Address = updateData.Address
-	}
-	database.DB.Save(&student)
 
-	if updateData.Name != "" {
+	if err := database.DB.Model(&student).Updates(updates).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to update student: " + err.Error()})
+		return
+	}
+
+	// ইউজারের নাম আপডেট করা
+	if updateData.Name != "" && student.UserID != 0 {
 		database.DB.Model(&models.User{}).Where("id = ?", student.UserID).Update("name", updateData.Name)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Student updated successfully"})
 }
 
-// Delete Student (Cascade delete all child records + student + linked user account)
+// 4. Delete Student (Cascade delete all child records + student + linked user account)
 func (ctrl *StudentController) Delete(c *gin.Context) {
 	id := c.Param("id")
 	var student models.Student
 
-	// ১. স্টুডেন্ট খুঁজে বের করা (Unscoped যাতে soft delete রেকর্ড থাকলেও পাওয়া যায়)
 	if err := database.DB.Unscoped().First(&student, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Student not found"})
 		return
 	}
 
 	userID := student.UserID
-
-	// ২. ট্রানজেকশন শুরু করা যাতে কোনো ফরেন কি এরর না আসে
 	tx := database.DB.Begin()
 
-	// ৩. এই স্টুডেন্টের সাথে জড়িত সব চাইল্ড ডাটা আগে ক্লিন করা
-	// Attendance, Marks, Invoices, Submissions, Book issues
 	tx.Exec("DELETE FROM attendances WHERE student_id = ?", student.ID)
 	tx.Exec("DELETE FROM marks WHERE student_id = ?", student.ID)
 	tx.Exec("DELETE FROM fee_invoices WHERE student_id = ?", student.ID)
 	tx.Exec("DELETE FROM assignment_submissions WHERE student_id = ?", student.ID)
 	tx.Exec("DELETE FROM book_issues WHERE student_id = ?", student.ID)
 
-	// ৪. স্টুডেন্ট টেবিল থেকে পার্মানেন্ট ডিলিট করা
 	if err := tx.Unscoped().Delete(&student).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to delete student: " + err.Error()})
 		return
 	}
 
-	// ৫. স্টুডেন্টের তৈরি হওয়া লগইন ইউজার অ্যাকাউন্ট পার্মানেন্ট ডিলিট করা
 	if userID != 0 {
 		if err := tx.Unscoped().Delete(&models.User{}, userID).Error; err != nil {
 			tx.Rollback()
@@ -141,7 +162,6 @@ func (ctrl *StudentController) Delete(c *gin.Context) {
 		}
 	}
 
-	// ট্রানজেকশন কমিট
 	if err := tx.Commit().Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Transaction commit failed: " + err.Error()})
 		return

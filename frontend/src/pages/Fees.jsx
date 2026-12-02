@@ -1,324 +1,414 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import axiosClient from "../api/axiosClient";
 
 export default function Fees() {
-  const [studentId, setStudentId] = useState("");
   const [invoices, setInvoices] = useState([]);
+  const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
 
-  // Modal State
-  const [showGenerateModal, setShowGenerateModal] = useState(false);
-  const [generateData, setGenerateData] = useState({
-    fee_type_id: 1, // 1 = Tuition Fee (DB-তে ইনসার্ট করা)
-    class_id: 1, // 1 = Class 6
-    amount: 1500,
-    due_date: "2026-10-10",
+  // Search & Filters
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [selectedClass, setSelectedClass] = useState("");
+
+  // Payment Modal State
+  const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("CASH");
+
+  // Generate Invoice Modal State
+  const [isGenerateOpen, setIsGenerateOpen] = useState(false);
+  const [genForm, setGenForm] = useState({
+    class_id: "",
+    fee_structure_id: 1,
+    due_date: new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0],
   });
 
-  // ১. নির্দিষ্ট স্টুডেন্টের ইনভয়েস সার্চ করা
-  const fetchInvoices = async (e) => {
-    if (e) e.preventDefault();
-    if (!studentId) return;
-    setLoading(true);
-    setMessage("");
+  useEffect(() => {
+    fetchClasses();
+  }, []);
+
+  useEffect(() => {
+    const delay = setTimeout(() => {
+      fetchInvoices();
+    }, 300);
+    return () => clearTimeout(delay);
+  }, [search, statusFilter, selectedClass]);
+
+  const fetchClasses = async () => {
     try {
-      const res = await axiosClient.get(`/fees/students/${studentId}/invoices`);
-      setInvoices(res.data.data || []);
-      if (!res.data.data || res.data.data.length === 0) {
-        setMessage("এই শিক্ষার্থীর কোনো ইনভয়েস পাওয়া যায়নি।");
-      }
+      const res = await axiosClient.get("/academic/classes");
+      setClasses(res.data?.data || []);
     } catch (err) {
+      console.error("Failed to fetch classes:", err);
+    }
+  };
+
+  const fetchInvoices = async () => {
+    setLoading(true);
+    try {
+      const res = await axiosClient.get(
+        `/fees/invoices?search=${encodeURIComponent(search.trim())}&status=${statusFilter}&class_id=${selectedClass}`
+      );
+      setInvoices(res.data?.data || []);
+    } catch (err) {
+      console.error("Failed to fetch invoices:", err);
       setInvoices([]);
-      setMessage(err.response?.data?.message || "Failed to fetch invoices");
     } finally {
       setLoading(false);
     }
   };
 
-  // ২. পুরো ক্লাসের জন্য ইনভয়েস জেনারেট করা
-  const handleGenerateInvoices = async (e) => {
+  const openPaymentModal = (inv) => {
+    const total = Number(inv.total_amount ?? inv.amount ?? 0);
+    const paid = Number(inv.paid_amount ?? 0);
+    const due = Number(inv.due_amount ?? total - paid);
+
+    setSelectedInvoice(inv);
+    setPayAmount(due > 0 ? due : "");
+  };
+
+ const handleRecordPayment = async (e) => {
     e.preventDefault();
+    if (!selectedInvoice) return;
+
     try {
-      // প্রথমে ফি স্ট্রাকচার তৈরি (fee_type_id সহ)
-      const structRes = await axiosClient.post("/fees/structures", {
-        fee_type_id: Number(generateData.fee_type_id),
-        class_id: Number(generateData.class_id),
-        academic_year_id: 1,
-        amount: Number(generateData.amount),
-        frequency: "MONTHLY",
+      const today = new Date().toISOString().split("T")[0]; // আজকের তারিখ YYYY-MM-DD ফরম্যাটে
+
+      await axiosClient.post("/fees/payments", {
+        invoice_id: selectedInvoice.id,
+        amount_paid: Number(payAmount),
+        payment_method: paymentMethod,
+        payment_date: today,
       });
 
-      const structureId = structRes.data.data.id;
-
-      // ফি টাইপের নাম নির্ধারণ
-      const feeNames = {
-        1: "Monthly Tuition Fee",
-        2: "Examination Fee",
-        3: "Admission Fee",
-      };
-      const invoiceTitle = feeNames[generateData.fee_type_id] || "Tuition Fee";
-
-      // এরপর ওই ক্লাসের সকল শিক্ষার্থীর জন্য ইনভয়েস তৈরি (title সহ)
-      await axiosClient.post("/fees/invoices/generate", {
-        fee_structure_id: structureId,
-        class_id: Number(generateData.class_id),
-        title: invoiceTitle, // <--- এই ফিল্ডটি মিসিং ছিল
-        due_date: generateData.due_date,
-      });
-
-      alert("🎉 সফলভাবে পুরো ক্লাসের জন্য ইনভয়েস জেনারেট হয়েছে!");
-      setShowGenerateModal(false);
-      if (studentId) fetchInvoices();
+      alert("Payment recorded successfully!");
+      setSelectedInvoice(null);
+      fetchInvoices();
     } catch (err) {
-      alert("Error: " + (err.response?.data?.message || err.message));
+      alert(err.response?.data?.message || "Failed to record payment");
     }
   };
 
-  // ৩. ফি পেমেন্ট রিসিভ করা (অফলাইন/ক্যাশ)
-  const handlePayInvoice = async (invoiceId, dueAmount) => {
-    const amountToPay = prompt(
-      `বকেয়া ফি পরিশোধ করুন (Due: ৳${dueAmount}):`,
-      dueAmount,
-    );
-    if (!amountToPay) return;
-
+  const handleGenerateInvoices = async (e) => {
+    e.preventDefault();
     try {
-      await axiosClient.post("/fees/payments", {
-        invoice_id: invoiceId,
-        amount: Number(amountToPay),
-        payment_method: "CASH",
-        transaction_id: "TXN-" + Date.now(),
+      const res = await axiosClient.post("/fees/invoices/generate", {
+        class_id: Number(genForm.class_id),
+        fee_structure_id: Number(genForm.fee_structure_id),
+        due_date: genForm.due_date,
       });
-      alert("✅ পেমেন্ট সফলভাবে জমা হয়েছে!");
+      alert(res.data?.message || "Invoices generated successfully!");
+      setIsGenerateOpen(false);
       fetchInvoices();
     } catch (err) {
-      alert("Payment failed: " + (err.response?.data?.message || err.message));
+      alert(err.response?.data?.message || "Failed to generate invoices");
     }
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header with Generate Button */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b pb-4">
+    <div className="p-8 bg-slate-50 min-h-screen">
+      {/* Header */}
+      <div className="flex justify-between items-center mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">
             Fee & Invoicing Management
           </h1>
           <p className="text-sm text-slate-500">
-            Track student tuition, dues, and record collections
+            Track student tuition, dues, and record collections ({invoices.length} invoices)
           </p>
         </div>
+
         <button
-          onClick={() => setShowGenerateModal(true)}
-          className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg shadow transition text-sm flex items-center gap-2"
+          onClick={() => setIsGenerateOpen(true)}
+          className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg shadow-sm transition"
         >
           + Generate Invoices
         </button>
       </div>
 
-      {/* Search Bar */}
-      <form
-        onSubmit={fetchInvoices}
-        className="bg-white p-4 rounded-xl shadow-sm border flex gap-3"
-      >
+      {/* Search & Filter Bar */}
+      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-4 mb-6">
         <input
-          type="number"
-          placeholder="Enter Student Database ID (e.g. 1)"
-          value={studentId}
-          onChange={(e) => setStudentId(e.target.value)}
-          className="flex-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-          required
+          type="text"
+          placeholder="Search by Student Name, Roll, Adm No, or Invoice No..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="flex-1 min-w-[240px] px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
         />
-        <button
-          type="submit"
-          className="bg-slate-800 hover:bg-slate-900 text-white px-5 py-2 rounded-lg text-sm font-medium"
+
+        <select
+          value={selectedClass}
+          onChange={(e) => setSelectedClass(e.target.value)}
+          className="px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
         >
-          {loading ? "Searching..." : "Search Invoices"}
-        </button>
-      </form>
+          <option value="">All Classes</option>
+          {classes.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
 
-      {message && (
-        <div className="text-sm text-rose-600 bg-rose-50 p-3 rounded-lg border border-rose-200">
-          {message}
-        </div>
-      )}
-
-      {/* Invoice Table */}
-      <div className="bg-white rounded-xl shadow-sm border overflow-hidden">
-        <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-          <thead className="bg-slate-50 text-slate-600 font-semibold">
-            <tr>
-              <th className="px-6 py-3">Invoice No</th>
-              <th className="px-6 py-3">Purpose / Fee Type</th>
-              <th className="px-6 py-3">Total (৳)</th>
-              <th className="px-6 py-3">Paid (৳)</th>
-              <th className="px-6 py-3">Due (৳)</th>
-              <th className="px-6 py-3">Due Date</th>
-              <th className="px-6 py-3">Status</th>
-              <th className="px-6 py-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {invoices.length > 0 ? (
-              invoices.map((inv) => (
-                <tr key={inv.id} className="hover:bg-slate-50">
-                  <td className="px-6 py-4 font-mono font-medium text-blue-600">
-                    {inv.invoice_no}
-                  </td>
-                  <td className="px-6 py-4">
-                    {inv.fee_structure?.fee_type?.name || "Tuition Fee"}
-                  </td>
-                  <td className="px-6 py-4 font-semibold">{inv.amount}</td>
-                  <td className="px-6 py-4 text-emerald-600">
-                    {inv.paid_amount}
-                  </td>
-                  <td className="px-6 py-4 text-rose-600 font-semibold">
-                    {inv.due_amount}
-                  </td>
-                  <td className="px-6 py-4 text-slate-500">
-                    {inv.due_date?.slice(0, 10)}
-                  </td>
-                  <td className="px-6 py-4">
-                    <span
-                      className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
-                        inv.status === "PAID"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : inv.status === "PARTIAL"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      {inv.status}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-right">
-                    {inv.status !== "PAID" ? (
-                      <button
-                        onClick={() => handlePayInvoice(inv.id, inv.due_amount)}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded text-xs font-semibold"
-                      >
-                        Record Payment
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400 font-medium">
-                        Cleared
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td
-                  colSpan="8"
-                  className="px-6 py-8 text-center text-slate-400"
-                >
-                  No invoices found. Generate invoices first or search with
-                  valid Student ID.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+        >
+          <option value="">All Status (Paid & Unpaid)</option>
+          <option value="UNPAID">Unpaid (Due Only)</option>
+          <option value="PARTIAL">Partial</option>
+          <option value="PAID">Paid</option>
+        </select>
       </div>
 
-      {/* Modal: Generate Invoices */}
-      {showGenerateModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
-            <h2 className="text-lg font-bold text-slate-800">
-              Generate Class Invoices
+      {/* Invoices Table */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-sm">
+                <th className="p-4">Invoice No</th>
+                <th className="p-4">Student Details</th>
+                <th className="p-4">Class & Roll</th>
+                <th className="p-4">Purpose / Fee Type</th>
+                <th className="p-4">Total (৳)</th>
+                <th className="p-4">Paid (৳)</th>
+                <th className="p-4">Due (৳)</th>
+                <th className="p-4">Due Date</th>
+                <th className="p-4">Status</th>
+                <th className="p-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 text-sm">
+              {loading ? (
+                <tr>
+                  <td colSpan="10" className="text-center p-6 text-slate-500">
+                    Loading invoices...
+                  </td>
+                </tr>
+              ) : invoices.length === 0 ? (
+                <tr>
+                  <td colSpan="10" className="text-center p-6 text-slate-400">
+                    No invoices found.
+                  </td>
+                </tr>
+              ) : (
+                invoices.map((inv) => {
+                  const student = inv.student || {};
+                  const paid = Number(inv.paid_amount ?? 0);
+                  const due = Number(inv.due_amount ?? 0);
+                  const total = Number(inv.total_amount ?? inv.amount ?? paid + due);
+
+                  return (
+                    <tr key={inv.id} className="hover:bg-slate-50 transition">
+                      <td className="p-4 font-mono text-xs text-blue-600 font-semibold">
+                        {inv.invoice_number || `INV-${inv.id}`}
+                      </td>
+
+                      <td className="p-4">
+                        <div className="font-semibold text-slate-800">
+                          {student.user?.name || `Student #${inv.student_id}`}
+                        </div>
+                        <div className="text-xs text-slate-400 font-mono">
+                          Adm: {student.admission_no || "N/A"}
+                        </div>
+                      </td>
+
+                      <td className="p-4">
+                        <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded text-xs font-semibold mr-1">
+                          {student.class?.name || `Class ${student.class_id || "-"}`}
+                        </span>
+                        <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-xs">
+                          {student.section?.name || "-"}
+                        </span>
+                        <div className="text-xs text-slate-500 mt-1">
+                          Roll: <span className="font-bold">{student.roll_no || "-"}</span>
+                        </div>
+                      </td>
+
+                      <td className="p-4 text-slate-700">
+                        {inv.fee_structure?.name || inv.title || "Tuition Fee"}
+                      </td>
+
+                      <td className="p-4 font-semibold text-slate-800">{total}</td>
+                      <td className="p-4 text-emerald-600 font-semibold">{paid}</td>
+                      <td className="p-4 text-rose-600 font-bold">{due}</td>
+
+                      <td className="p-4 text-xs text-slate-500 font-mono">
+                        {inv.due_date || "-"}
+                      </td>
+
+                      <td className="p-4">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                            inv.status === "PAID"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : inv.status === "PARTIAL"
+                              ? "bg-amber-100 text-amber-700"
+                              : "bg-rose-100 text-rose-700"
+                          }`}
+                        >
+                          {inv.status}
+                        </span>
+                      </td>
+
+                      <td className="p-4 text-right whitespace-nowrap">
+                        {inv.status !== "PAID" ? (
+                          <button
+                            onClick={() => openPaymentModal(inv)}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded transition"
+                          >
+                            Record Payment
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400 font-medium">
+                            Settled
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Record Payment Modal */}
+      {selectedInvoice && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-slate-800 mb-1">
+              Record Fee Payment
             </h2>
-            <form onSubmit={handleGenerateInvoices} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600">
-                  Fee Type
-                </label>
-                <select
-                  value={generateData.fee_type_id}
-                  onChange={(e) =>
-                    setGenerateData({
-                      ...generateData,
-                      fee_type_id: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2 border rounded-lg text-sm mt-1"
-                >
-                  <option value={1}>Tuition Fee (বেতন)</option>
-                  <option value={2}>Exam Fee (পরীক্ষার ফি)</option>
-                  <option value={3}>Admission Fee (ভর্তি ফি)</option>
-                </select>
-              </div>
+            <p className="text-xs text-slate-500 mb-4">
+              Student: <strong>{selectedInvoice.student?.user?.name}</strong> (Roll:{" "}
+              {selectedInvoice.student?.roll_no})
+            </p>
 
+            <form onSubmit={handleRecordPayment} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600">
-                  Select Class
-                </label>
-                <select
-                  value={generateData.class_id}
-                  onChange={(e) =>
-                    setGenerateData({
-                      ...generateData,
-                      class_id: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2 border rounded-lg text-sm mt-1"
-                >
-                  <option value={1}>Class 6</option>
-                  <option value={2}>Class 7</option>
-                  <option value={3}>Class 8</option>
-                  <option value={4}>Class 9</option>
-                  <option value={5}>Class 10</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-600">
-                  Amount (৳)
+                <label className="text-xs font-semibold text-slate-600">
+                  Amount to Pay (৳)
                 </label>
                 <input
+                  required
                   type="number"
-                  value={generateData.amount}
-                  onChange={(e) =>
-                    setGenerateData({ ...generateData, amount: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border rounded-lg text-sm mt-1"
-                  required
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  className="w-full border p-2 rounded mt-1 text-sm"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-600">
-                  Due Date
+                <label className="text-xs font-semibold text-slate-600">
+                  Payment Method
                 </label>
-                <input
-                  type="date"
-                  value={generateData.due_date}
-                  onChange={(e) =>
-                    setGenerateData({
-                      ...generateData,
-                      due_date: e.target.value,
-                    })
-                  }
-                  className="w-full px-3 py-2 border rounded-lg text-sm mt-1"
-                  required
-                />
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  className="w-full border p-2 rounded mt-1 text-sm"
+                >
+                  <option value="CASH">Cash</option>
+                  <option value="BKASH">bKash</option>
+                  <option value="BANK">Bank Transfer</option>
+                </select>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowGenerateModal(false)}
-                  className="px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-50"
+                  onClick={() => setSelectedInvoice(null)}
+                  className="px-4 py-2 border rounded-lg text-sm text-slate-600"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold"
                 >
-                  Generate Now
+                  Confirm Payment
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Generate Invoices Modal */}
+      {isGenerateOpen && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-slate-800 mb-4">
+              Generate Class Invoices
+            </h2>
+            <form onSubmit={handleGenerateInvoices} className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">
+                  Select Class
+                </label>
+                <select
+                  required
+                  value={genForm.class_id}
+                  onChange={(e) =>
+                    setGenForm({ ...genForm, class_id: e.target.value })
+                  }
+                  className="w-full border p-2 rounded mt-1 text-sm"
+                >
+                  <option value="">Choose Class</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-600">
+                  Fee Structure ID
+                </label>
+                <input
+                  required
+                  type="number"
+                  value={genForm.fee_structure_id}
+                  onChange={(e) =>
+                    setGenForm({ ...genForm, fee_structure_id: e.target.value })
+                  }
+                  className="w-full border p-2 rounded mt-1 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-600">
+                  Due Date
+                </label>
+                <input
+                  required
+                  type="date"
+                  value={genForm.due_date}
+                  onChange={(e) =>
+                    setGenForm({ ...genForm, due_date: e.target.value })
+                  }
+                  className="w-full border p-2 rounded mt-1 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsGenerateOpen(false)}
+                  className="px-4 py-2 border rounded-lg text-sm text-slate-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold"
+                >
+                  Generate
                 </button>
               </div>
             </form>

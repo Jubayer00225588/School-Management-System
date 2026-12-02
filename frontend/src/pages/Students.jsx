@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect } from "react";
 import axiosClient from "../api/axiosClient";
 
@@ -9,10 +8,12 @@ export default function Students() {
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
+  const [filterSections, setFilterSections] = useState([]);
 
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedClass, setSelectedClass] = useState("");
+  const [selectedSection, setSelectedSection] = useState("");
 
   // Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -43,9 +44,14 @@ export default function Students() {
     fetchClasses();
   }, []);
 
+  // সার্চ টাইপ করার ৩০০ms পর রিকোয়েস্ট পাঠাবে (Debounce) যাতে সার্চ রেজাল্ট ওভারল্যাপ না হয়
   useEffect(() => {
-    fetchStudents();
-  }, [selectedClass, search]);
+    const delayDebounce = setTimeout(() => {
+      fetchStudents();
+    }, 300);
+
+    return () => clearTimeout(delayDebounce);
+  }, [selectedClass, selectedSection, search]);
 
   // =========================
   // Fetch Classes
@@ -62,19 +68,40 @@ export default function Students() {
   };
 
   // =========================
+  // Handle Filter Class Change (Table Top Bar)
+  // =========================
+  const handleFilterClassChange = async (classId) => {
+    setSelectedClass(classId);
+    setSelectedSection("");
+    setFilterSections([]);
+
+    if (!classId) return;
+
+    try {
+      const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
+      const data = res.data?.data || res.data || [];
+      setFilterSections(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error("Failed to fetch filter sections:", err);
+      setFilterSections([]);
+    }
+  };
+
+  // =========================
   // Fetch Students
   // =========================
   const fetchStudents = async () => {
     setLoading(true);
 
     try {
+      const encodedSearch = encodeURIComponent(search.trim());
       const res = await axiosClient.get(
-        `/students?class_id=${selectedClass}&search=${search}`
+        `/students?class_id=${selectedClass}&section_id=${selectedSection}&search=${encodedSearch}`
       );
 
-      const studentList = Array.isArray(res.data.data)
+      const studentList = Array.isArray(res.data?.data)
         ? res.data.data
-        : res.data.data?.items || [];
+        : res.data?.data?.items || [];
 
       setStudents(studentList);
     } catch (err) {
@@ -86,9 +113,9 @@ export default function Students() {
   };
 
   // =========================
-  // Handle Class Change
+  // Handle Modal Class Change
   // =========================
- const handleClassChange = async (classId) => {
+  const handleClassChange = async (classId) => {
     setFormData((prev) => ({
       ...prev,
       class_id: classId ? Number(classId) : "",
@@ -161,8 +188,8 @@ export default function Students() {
         const res = await axiosClient.get(
           `/academic/sections?class_id=${classId}`
         );
-
-        setSections(res.data.data || []);
+        const data = res.data?.data || res.data || [];
+        setSections(Array.isArray(data) ? data : []);
       } catch (err) {
         console.error("Failed to fetch sections:", err);
         setSections([]);
@@ -183,6 +210,12 @@ export default function Students() {
     try {
       const payload = {
         ...formData,
+        name: formData.name.trim(),
+        admission_no: formData.admission_no.trim(),
+        roll_no: formData.roll_no.trim(),
+        guardian_name: formData.guardian_name.trim(),
+        guardian_phone: formData.guardian_phone.trim(),
+        address: formData.address.trim(),
         class_id: Number(formData.class_id),
         section_id: Number(formData.section_id),
         academic_year_id: Number(formData.academic_year_id),
@@ -192,7 +225,6 @@ export default function Students() {
       // UPDATE
       // =========================
       if (editingStudent) {
-        // Password empty হলে update request-এ না পাঠানো
         if (!payload.password) {
           delete payload.password;
         }
@@ -214,29 +246,7 @@ export default function Students() {
         alert("Student created successfully!");
       }
 
-      // Close modal
-      setIsModalOpen(false);
-
-      // Reset editing state
-      setEditingStudent(null);
-
-      // Reset form
-      setFormData({
-        name: "",
-        password: "",
-        admission_no: "",
-        roll_no: "",
-        class_id: "",
-        section_id: "",
-        academic_year_id: 1,
-        guardian_name: "",
-        guardian_phone: "",
-        address: "",
-      });
-
-      setSections([]);
-
-      // Refresh student list
+      handleCloseModal();
       fetchStudents();
     } catch (err) {
       console.error("Student action failed:", err);
@@ -264,8 +274,6 @@ export default function Students() {
       await axiosClient.delete(`/students/${id}`);
 
       alert("Student deleted successfully!");
-
-      // Refresh student list
       fetchStudents();
     } catch (err) {
       console.error("Failed to delete student:", err);
@@ -304,18 +312,14 @@ export default function Students() {
   // =========================
   return (
     <div className="p-8 bg-slate-50 min-h-screen">
-
-      {/* =========================
-          Header
-      ========================= */}
+      {/* Header */}
       <div className="flex justify-between items-center mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">
             Student Directory
           </h1>
-
           <p className="text-sm text-slate-500">
-            Manage all student enrollments and academic allocations
+            Manage all student enrollments and academic allocations ({students.length} records)
           </p>
         </div>
 
@@ -327,207 +331,148 @@ export default function Students() {
         </button>
       </div>
 
-      {/* =========================
-          Filter / Search Bar
-      ========================= */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex gap-4 mb-6">
-
+      {/* Filter / Search Bar */}
+      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-4 mb-6">
         <input
           type="text"
-          placeholder="Search by name, roll, admission..."
+          placeholder="Search by name, roll, admission no, or phone..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+          className="flex-1 min-w-[220px] px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
         />
 
         <select
           value={selectedClass}
-          onChange={(e) => setSelectedClass(e.target.value)}
+          onChange={(e) => handleFilterClassChange(e.target.value)}
           className="px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
         >
           <option value="">All Classes</option>
-
           {classes.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
           ))}
         </select>
+
+        <select
+          value={selectedSection}
+          onChange={(e) => setSelectedSection(e.target.value)}
+          disabled={!selectedClass}
+          className="px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm disabled:bg-slate-100 disabled:text-slate-400"
+        >
+          <option value="">All Sections</option>
+          {filterSections.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
       </div>
 
-      {/* =========================
-          Student Table
-      ========================= */}
+      {/* Student Table */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
-
             <thead>
               <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-sm">
-
-                <th className="p-4">
-                  DB ID
-                </th>
-
-                <th className="p-4">
-                  Adm. No
-                </th>
-
-                <th className="p-4">
-                  Name
-                </th>
-
-                <th className="p-4">
-                  Class & Section
-                </th>
-
-                <th className="p-4">
-                  Roll
-                </th>
-
-                <th className="p-4">
-                  Guardian
-                </th>
-
-                <th className="p-4">
-                  Login Identifier
-                </th>
-
-                {/* NEW ACTION COLUMN */}
-                <th className="p-4 text-right">
-                  Actions
-                </th>
-
+                <th className="p-4">DB ID</th>
+                <th className="p-4">Adm. No</th>
+                <th className="p-4">Name</th>
+                <th className="p-4">Class & Section</th>
+                <th className="p-4">Roll</th>
+                <th className="p-4">Guardian & Phone</th>
+                <th className="p-4">Login Identifier</th>
+                <th className="p-4 text-right">Actions</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-200 text-sm">
-
-              {/* Loading */}
               {loading ? (
                 <tr>
-                  <td
-                    colSpan="8"
-                    className="text-center p-6 text-slate-500"
-                  >
+                  <td colSpan="8" className="text-center p-6 text-slate-500">
                     Loading records...
                   </td>
                 </tr>
               ) : students.length === 0 ? (
-
-                /* Empty */
                 <tr>
-                  <td
-                    colSpan="8"
-                    className="text-center p-6 text-slate-400"
-                  >
+                  <td colSpan="8" className="text-center p-6 text-slate-400">
                     No students found.
                   </td>
                 </tr>
-
               ) : (
-
-                /* Student Rows */
                 students.map((student) => (
                   <tr
                     key={student.id}
                     className="hover:bg-slate-50 transition"
                   >
-
-                    {/* DB ID */}
                     <td className="p-4 font-mono font-bold text-blue-600">
                       #{student.id}
                     </td>
 
-                    {/* Admission Number */}
                     <td className="p-4 font-semibold text-slate-700">
                       {student.admission_no || "N/A"}
                     </td>
 
-                    {/* Name */}
                     <td className="p-4 font-medium text-slate-900">
                       {student.user?.name || "N/A"}
                     </td>
 
-                    {/* Class & Section */}
                     <td className="p-4">
                       <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded text-xs font-semibold mr-1">
-                        {student.class?.name ||
-                          `Class ${student.class_id}`}
+                        {student.class?.name || `Class ${student.class_id}`}
                       </span>
-
                       <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">
                         {student.section?.name || "Sec A"}
                       </span>
                     </td>
 
-                    {/* Roll */}
-                    <td className="p-4 text-slate-600">
+                    <td className="p-4 font-semibold text-slate-700">
                       {student.roll_no || "N/A"}
                     </td>
 
-                    {/* Guardian */}
                     <td className="p-4 text-slate-600">
-                      {student.guardian_name || "N/A"}
+                      <div>{student.guardian_name || "N/A"}</div>
+                      {student.guardian_phone && (
+                        <div className="text-xs font-mono text-slate-400">
+                          {student.guardian_phone}
+                        </div>
+                      )}
                     </td>
 
-                    {/* Login Identifier */}
                     <td className="p-4 font-mono text-xs text-slate-500">
                       {student.admission_no || "N/A"}
                     </td>
 
-                    {/* =========================
-                        ACTION BUTTONS
-                    ========================= */}
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-
-                      {/* Edit Button */}
                       <button
-                        onClick={() =>
-                          handleEditClick(student)
-                        }
+                        onClick={() => handleEditClick(student)}
                         className="text-indigo-600 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded transition"
                       >
                         Edit
                       </button>
 
-                      {/* Delete Button */}
                       <button
-                        onClick={() =>
-                          handleDelete(student.id)
-                        }
+                        onClick={() => handleDelete(student.id)}
                         className="text-rose-600 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded transition"
                       >
                         Delete
                       </button>
-
                     </td>
-
                   </tr>
                 ))
               )}
-
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* =========================
-          Student Modal
-      ========================= */}
+      {/* Student Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
-
           <div className="bg-white rounded-xl shadow-xl w-full max-w-xl p-6 max-h-[90vh] overflow-y-auto">
-
-            {/* Modal Header */}
             <div className="flex justify-between items-center mb-5">
-
               <h2 className="text-xl font-bold text-slate-800">
-                {editingStudent
-                  ? "Edit Student"
-                  : "Student Admission"}
+                {editingStudent ? "Edit Student" : "Student Admission"}
               </h2>
 
               <button
@@ -537,32 +482,20 @@ export default function Students() {
               >
                 ✕
               </button>
-
             </div>
 
-            {/* =========================
-                Form
-            ========================= */}
-            <form
-              onSubmit={handleSubmit}
-              className="grid grid-cols-2 gap-4"
-            >
-
+            <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-4">
               {/* Full Name */}
               <div>
                 <label className="text-xs font-semibold text-slate-600">
                   Full Name
                 </label>
-
                 <input
                   required
                   type="text"
                   value={formData.name}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      name: e.target.value,
-                    })
+                    setFormData({ ...formData, name: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -578,16 +511,12 @@ export default function Students() {
                     </span>
                   )}
                 </label>
-
                 <input
                   required={!editingStudent}
                   type="password"
                   value={formData.password}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      password: e.target.value,
-                    })
+                    setFormData({ ...formData, password: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -598,16 +527,12 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Admission No (User ID)
                 </label>
-
                 <input
                   required
                   type="text"
                   value={formData.admission_no}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      admission_no: e.target.value,
-                    })
+                    setFormData({ ...formData, admission_no: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -618,16 +543,12 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Roll No
                 </label>
-
                 <input
                   required
                   type="text"
                   value={formData.roll_no}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      roll_no: e.target.value,
-                    })
+                    setFormData({ ...formData, roll_no: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -638,19 +559,13 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Class
                 </label>
-
                 <select
                   required
                   value={formData.class_id}
-                  onChange={(e) =>
-                    handleClassChange(e.target.value)
-                  }
+                  onChange={(e) => handleClassChange(e.target.value)}
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">
-                    Select Class
-                  </option>
-
+                  <option value="">Select Class</option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -664,22 +579,15 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Section
                 </label>
-
                 <select
                   required
                   value={formData.section_id}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      section_id: e.target.value,
-                    })
+                    setFormData({ ...formData, section_id: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">
-                    Select Section
-                  </option>
-
+                  <option value="">Select Section</option>
                   {sections.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -693,15 +601,11 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Guardian Name
                 </label>
-
                 <input
                   type="text"
                   value={formData.guardian_name}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      guardian_name: e.target.value,
-                    })
+                    setFormData({ ...formData, guardian_name: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -712,15 +616,11 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Guardian Phone
                 </label>
-
                 <input
                   type="text"
                   value={formData.guardian_phone}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      guardian_phone: e.target.value,
-                    })
+                    setFormData({ ...formData, guardian_phone: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -731,25 +631,18 @@ export default function Students() {
                 <label className="text-xs font-semibold text-slate-600">
                   Address
                 </label>
-
                 <textarea
                   rows="3"
                   value={formData.address}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      address: e.target.value,
-                    })
+                    setFormData({ ...formData, address: e.target.value })
                   }
                   className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
-              {/* =========================
-                  Modal Buttons
-              ========================= */}
+              {/* Modal Buttons */}
               <div className="col-span-2 flex justify-end gap-2 mt-4">
-
                 <button
                   type="button"
                   onClick={handleCloseModal}
@@ -762,13 +655,9 @@ export default function Students() {
                   type="submit"
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition"
                 >
-                  {editingStudent
-                    ? "Update Student"
-                    : "Save Student"}
+                  {editingStudent ? "Update Student" : "Save Student"}
                 </button>
-
               </div>
-
             </form>
           </div>
         </div>
@@ -776,4 +665,3 @@ export default function Students() {
     </div>
   );
 }
-

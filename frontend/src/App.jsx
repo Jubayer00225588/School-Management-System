@@ -2,12 +2,14 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './routes/ProtectedRoute';
-import Fees from './pages/Fees';
+
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Students from './pages/Students';
 import Attendance from './pages/Attendance';
-//import FeeManagement from './pages/FeeManagement';
+import Exams from './pages/Exams';
+import Assignments from './pages/Assignments';
+import Fees from './pages/Fees';
 import Library from './pages/Library';
 import Notices from './pages/Notices';
 
@@ -18,7 +20,7 @@ export default function App() {
         <Routes>
           {/* Public Route */}
           <Route path="/login" element={<Login />} />
-<Route path="/notices" element={<Notices />} />
+
           {/* Protected Routes */}
           <Route
             path="/dashboard"
@@ -28,6 +30,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+
           <Route
             path="/students"
             element={
@@ -36,6 +39,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+
           <Route
             path="/attendance"
             element={
@@ -44,15 +48,52 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-      
+
           <Route
-  path="/fees"
-  element={
-    <ProtectedRoute>
-      <Fees />
-    </ProtectedRoute>
-  }
-/>
+            path="/exams"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
+                <Exams />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/exams-results"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
+                <Exams />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/assignments"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
+                <Assignments />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/fees"
+            element={
+              <ProtectedRoute>
+                <Fees />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/notices"
+            element={
+              <ProtectedRoute>
+                <Notices />
+              </ProtectedRoute>
+            }
+          />
+
           <Route
             path="/library"
             element={

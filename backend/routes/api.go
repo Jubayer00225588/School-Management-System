@@ -86,6 +86,7 @@ func SetupRoutes(
 			// Fees & Invoicing
 			fees := protected.Group("/fees")
 			{
+				fees.GET("/invoices", feeCtrl.GetAllInvoices)
 				fees.POST("/structures", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleAccountant), feeCtrl.CreateStructure)
 				fees.POST("/invoices/generate", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleAccountant), feeCtrl.GenerateInvoices)
 				fees.GET("/students/:student_id/invoices", feeCtrl.GetStudentInvoices)
