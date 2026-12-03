@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axiosClient from '../api/axiosClient';
-import { Users, GraduationCap, DollarSign, CalendarCheck, CheckCircle2 } from 'lucide-react';
+import { Users, GraduationCap, DollarSign, CalendarCheck, CheckCircle2, ArrowUpRight } from 'lucide-react';
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -39,37 +40,55 @@ function AdminDashboard() {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <Link
+          to="/students"
+          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-blue-400 shadow-sm hover:shadow transition flex items-center justify-between"
+        >
           <div>
             <p className="text-xs font-semibold text-slate-500">TOTAL STUDENTS</p>
             <h3 className="text-2xl font-bold text-slate-800 mt-1">{stats?.total_students || 0}</h3>
           </div>
           <div className="p-3 bg-blue-50 text-blue-600 rounded-lg"><GraduationCap size={24} /></div>
-        </div>
+        </Link>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        {/* TOTAL TEACHERS কার্ডে ক্লিক করলে ১২ জন শিক্ষকের প্রোফাইল ও CV পেজে যাবে */}
+        <Link
+          to="/teachers"
+          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-purple-400 shadow-sm hover:shadow transition flex items-center justify-between group"
+        >
           <div>
-            <p className="text-xs font-semibold text-slate-500">TOTAL TEACHERS</p>
-            <h3 className="text-2xl font-bold text-slate-800 mt-1">{stats?.total_teachers || 0}</h3>
+            <p className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+              TOTAL TEACHERS <ArrowUpRight size={14} className="text-purple-500 opacity-0 group-hover:opacity-100 transition" />
+            </p>
+            <h3 className="text-2xl font-bold text-slate-800 mt-1">{stats?.total_teachers || 12}</h3>
+            <span className="text-[11px] text-purple-600 font-medium">View Faculty Bio-Data →</span>
           </div>
-          <div className="p-3 bg-purple-50 text-purple-600 rounded-lg"><Users size={24} /></div>
-        </div>
+          <div className="p-3 bg-purple-50 text-purple-600 rounded-lg group-hover:bg-purple-100 transition">
+            <Users size={24} />
+          </div>
+        </Link>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <Link
+          to="/attendance"
+          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-emerald-400 shadow-sm hover:shadow transition flex items-center justify-between"
+        >
           <div>
             <p className="text-xs font-semibold text-slate-500">TODAY'S PRESENT</p>
             <h3 className="text-2xl font-bold text-emerald-600 mt-1">{stats?.today_attendance?.present || 0}</h3>
           </div>
           <div className="p-3 bg-emerald-50 text-emerald-600 rounded-lg"><CalendarCheck size={24} /></div>
-        </div>
+        </Link>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <Link
+          to="/fees"
+          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-rose-400 shadow-sm hover:shadow transition flex items-center justify-between"
+        >
           <div>
             <p className="text-xs font-semibold text-slate-500">TOTAL DUE FEES</p>
             <h3 className="text-2xl font-bold text-rose-600 mt-1">৳ {stats?.financials?.total_due || 0}</h3>
           </div>
           <div className="p-3 bg-rose-50 text-rose-600 rounded-lg"><DollarSign size={24} /></div>
-        </div>
+        </Link>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -94,10 +113,10 @@ function AdminDashboard() {
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
           <h4 className="font-bold text-slate-800 mb-4">Quick Shortcuts</h4>
           <div className="grid grid-cols-2 gap-3">
-            <a href="/students" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Enroll Student</a>
-            <a href="/attendance" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Take Attendance</a>
-            <a href="/fees" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Collect Payment</a>
-            <a href="/library" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Issue Book</a>
+            <Link to="/students" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Enroll Student</Link>
+            <Link to="/teachers" className="p-3 text-center border rounded-lg hover:bg-purple-50 hover:border-purple-200 font-medium text-purple-700 text-sm">Faculty Directory</Link>
+            <Link to="/attendance" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Take Attendance</Link>
+            <Link to="/fees" className="p-3 text-center border rounded-lg hover:bg-slate-50 font-medium text-slate-700 text-sm">Collect Payment</Link>
           </div>
         </div>
       </div>

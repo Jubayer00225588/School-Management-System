@@ -6,6 +6,7 @@ import ProtectedRoute from './routes/ProtectedRoute';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Students from './pages/Students';
+import Teachers from './pages/Teachers';
 import Attendance from './pages/Attendance';
 import Exams from './pages/Exams';
 import Assignments from './pages/Assignments';
@@ -36,6 +37,15 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER']}>
                 <Students />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/teachers"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
+                <Teachers />
               </ProtectedRoute>
             }
           />

@@ -15,7 +15,7 @@ export default function Exams() {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Saved Schedules Cache
+  // Saved Schedules Cache (অটোমেটিক ব্যাকগ্রাউন্ড শিডিউল রেজোলিউশনের জন্য)
   const [savedSchedules, setSavedSchedules] = useState(() => {
     try {
       const local = localStorage.getItem("exam_schedules_cache");
@@ -33,21 +33,11 @@ export default function Exams() {
     end_date: "",
   });
 
-  // 2. Create Exam Schedule Form
-  const [scheduleForm, setScheduleForm] = useState({
-    exam_id: "",
-    class_id: "",
-    subject_id: 1,
-    exam_date: new Date().toISOString().split("T")[0],
-    full_marks: 100,
-    pass_marks: 33,
-  });
-
-  // 3. Marks Entry & Report Card Form
+  // 2. Marks Entry & Report Card Form
   const [selectedClass, setSelectedClass] = useState("");
   const [marksForm, setMarksForm] = useState({
     exam_id: "",
-    subject_id: "ALL", // সরাসরি Subject ID বা "ALL" রাখবে
+    subject_id: "ALL",
     student_id: "",
     marks_obtained: "",
     remarks: "Evaluated",
@@ -132,53 +122,8 @@ export default function Exams() {
     }
   };
 
-  // Step 2: Create Exam Schedule
-  const handleCreateSchedule = async (e) => {
-    e.preventDefault();
-    try {
-      const res = await axiosClient.post("/exams/schedule", {
-        exam_id: Number(scheduleForm.exam_id),
-        class_id: Number(scheduleForm.class_id),
-        subject_id: Number(scheduleForm.subject_id),
-        exam_date: scheduleForm.exam_date,
-        full_marks: Number(scheduleForm.full_marks),
-        pass_marks: Number(scheduleForm.pass_marks),
-      });
-
-      const newId = res.data?.data?.id || res.data?.id;
-      const examObj = exams.find((x) => Number(x.id) === Number(scheduleForm.exam_id));
-      const classObj = classes.find((c) => Number(c.id) === Number(scheduleForm.class_id));
-      const subObj = SUBJECT_LIST.find((s) => Number(s.id) === Number(scheduleForm.subject_id));
-
-      if (newId) {
-        const newRecord = {
-          id: newId,
-          exam_id: Number(scheduleForm.exam_id),
-          exam_name: examObj?.title || examObj?.name || `Exam #${scheduleForm.exam_id}`,
-          class_id: Number(scheduleForm.class_id),
-          class_name: classObj?.name || `Class #${scheduleForm.class_id}`,
-          subject_id: Number(scheduleForm.subject_id),
-          subject_name: subObj?.name || `Subject #${scheduleForm.subject_id}`,
-          full_marks: Number(scheduleForm.full_marks),
-        };
-
-        setSavedSchedules((prev) => [
-          newRecord,
-          ...prev.filter((item) => item.id !== newId),
-        ]);
-      }
-
-      alert(
-        `Schedule Created! ${classObj?.name || ""} - ${subObj?.name || ""} (Schedule ID: #${newId})`
-      );
-    } catch (err) {
-      alert(err.response?.data?.message || "Failed to create exam schedule");
-    }
-  };
-
-  // সঠিক Schedule ID অটোমেটিক খুঁজে বের করা (ক্যাশ থেকে অথবা ব্যাকএন্ড থেকে তৈরি/ফেচ করে)
+  // ব্যাকগ্রাউন্ডে অটোমেটিক Schedule ID খুঁজে বের করা বা তৈরি করা
   const resolveOrEnsureScheduleId = async (examId, classId, subjectId) => {
-    // ১. প্রথমে লোকাল ক্যাশে খোঁজা
     const cached = savedSchedules.find(
       (s) =>
         Number(s.exam_id) === Number(examId) &&
@@ -187,7 +132,33 @@ export default function Exams() {
     );
     if (cached) return cached.id;
 
-    // ২. ক্যাশে না থাকলে ব্যাকএন্ডের schedule API কল করে ID নেওয়া
+    // ব্যাকএন্ড থেকে বিদ্যমান শিডিউল লিস্ট চেক করা
+    try {
+      const existingRes = await axiosClient.get(`/exams/${examId}/schedules`);
+      const existingList = Array.isArray(existingRes.data?.data)
+        ? existingRes.data.data
+        : existingRes.data || [];
+      const matched = existingList.find(
+        (item) =>
+          Number(item.class_id) === Number(classId) &&
+          Number(item.subject_id) === Number(subjectId)
+      );
+      if (matched?.id) {
+        setSavedSchedules((prev) => [
+          {
+            id: matched.id,
+            exam_id: Number(examId),
+            class_id: Number(classId),
+            subject_id: Number(subjectId),
+          },
+          ...prev,
+        ]);
+        return matched.id;
+      }
+    } catch {
+      // বিদ্যমান শিডিউল না পাওয়া গেলে নিচে নতুন তৈরি হবে
+    }
+
     const res = await axiosClient.post("/exams/schedule", {
       exam_id: Number(examId),
       class_id: Number(classId),
@@ -199,20 +170,12 @@ export default function Exams() {
 
     const schedId = res.data?.data?.id || res.data?.id;
     if (schedId) {
-      const examObj = exams.find((x) => Number(x.id) === Number(examId));
-      const classObj = classes.find((c) => Number(c.id) === Number(classId));
-      const subObj = SUBJECT_LIST.find((s) => Number(s.id) === Number(subjectId));
-
       setSavedSchedules((prev) => [
         {
           id: schedId,
           exam_id: Number(examId),
-          exam_name: examObj?.title || examObj?.name || `Exam #${examId}`,
           class_id: Number(classId),
-          class_name: classObj?.name || `Class #${classId}`,
           subject_id: Number(subjectId),
-          subject_name: subObj?.name || `Subject #${subjectId}`,
-          full_marks: 100,
         },
         ...prev,
       ]);
@@ -220,7 +183,7 @@ export default function Exams() {
     return schedId;
   };
 
-  // Step 3: Save or Update Marks
+  // Step 2: Save or Update Marks
   const handleSubmitMarks = async (e) => {
     e.preventDefault();
     if (!marksForm.subject_id || marksForm.subject_id === "ALL") {
@@ -289,7 +252,7 @@ export default function Exams() {
     if (sub.subject?.name) return sub.subject.name;
     if (sub.name) return sub.name;
 
-    const targetId = Number(sub.subject_id || idx + 1);
+    const targetId = Number(sub.exam_schedule?.subject_id || sub.subject_id || idx + 1);
     const found = SUBJECT_LIST.find((s) => s.id === targetId);
     return found ? found.name : `Subject #${targetId}`;
   };
@@ -332,11 +295,12 @@ export default function Exams() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-800">Exams & Results</h1>
         <p className="text-sm text-slate-500">
-          Select Class, Subject & Student to view results or enter/update marks
+          Create examinations and select Class, Subject & Student to view or enter/update marks
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      {/* ২-কলামের ক্লিন গ্রিড লেআউট */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
         {/* CARD 1: Create New Exam */}
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
           <div>
@@ -347,7 +311,7 @@ export default function Exams() {
               <h2 className="text-base font-bold text-slate-800">Create New Exam</h2>
             </div>
 
-            <form id="create-exam-form" onSubmit={handleCreateExam} className="space-y-3">
+            <form id="create-exam-form" onSubmit={handleCreateExam} className="space-y-4">
               <div>
                 <label className="text-xs font-semibold text-slate-600">Exam Title</label>
                 <input
@@ -356,11 +320,11 @@ export default function Exams() {
                   placeholder="e.g., Annual Exam 2026"
                   value={examForm.title}
                   onChange={(e) => setExamForm({ ...examForm, title: e.target.value })}
-                  className="w-full border p-2 rounded-lg mt-1 text-sm"
+                  className="w-full border p-2.5 rounded-lg mt-1 text-sm"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Start Date</label>
                   <input
@@ -368,7 +332,7 @@ export default function Exams() {
                     type="date"
                     value={examForm.start_date}
                     onChange={(e) => setExamForm({ ...examForm, start_date: e.target.value })}
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
+                    className="w-full border p-2.5 rounded-lg mt-1 text-sm"
                   />
                 </div>
                 <div>
@@ -378,7 +342,7 @@ export default function Exams() {
                     type="date"
                     value={examForm.end_date}
                     onChange={(e) => setExamForm({ ...examForm, end_date: e.target.value })}
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
+                    className="w-full border p-2.5 rounded-lg mt-1 text-sm"
                   />
                 </div>
               </div>
@@ -388,126 +352,18 @@ export default function Exams() {
           <button
             type="submit"
             form="create-exam-form"
-            className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
+            className="w-full mt-5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
           >
             + Create Exam
           </button>
         </div>
 
-        {/* CARD 2: Create Exam Schedule */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-2 mb-4">
-              <span className="w-6 h-6 rounded-full bg-amber-600 text-white text-xs font-bold flex items-center justify-center">
-                2
-              </span>
-              <h2 className="text-base font-bold text-slate-800">Set Subject Schedule</h2>
-            </div>
-
-            <form id="schedule-form" onSubmit={handleCreateSchedule} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Exam</label>
-                  <select
-                    required
-                    value={scheduleForm.exam_id}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, exam_id: e.target.value })
-                    }
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
-                  >
-                    <option value="">Choose Exam</option>
-                    {exams.map((ex) => (
-                      <option key={ex.id} value={ex.id}>
-                        {ex.title || ex.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Class</label>
-                  <select
-                    required
-                    value={scheduleForm.class_id}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, class_id: e.target.value })
-                    }
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
-                  >
-                    <option value="">Choose Class</option>
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Subject</label>
-                  <select
-                    required
-                    value={scheduleForm.subject_id}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, subject_id: e.target.value })
-                    }
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
-                  >
-                    {SUBJECT_LIST.map((sub) => (
-                      <option key={sub.id} value={sub.id}>
-                        {sub.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Full Marks</label>
-                  <input
-                    required
-                    type="number"
-                    value={scheduleForm.full_marks}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, full_marks: e.target.value })
-                    }
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Pass Marks</label>
-                  <input
-                    required
-                    type="number"
-                    value={scheduleForm.pass_marks}
-                    onChange={(e) =>
-                      setScheduleForm({ ...scheduleForm, pass_marks: e.target.value })
-                    }
-                    className="w-full border p-2 rounded-lg mt-1 text-sm"
-                  />
-                </div>
-              </div>
-            </form>
-          </div>
-
-          <button
-            type="submit"
-            form="schedule-form"
-            className="w-full mt-4 bg-amber-600 hover:bg-amber-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
-          >
-            + Add Subject Schedule
-          </button>
-        </div>
-
-        {/* CARD 3: Marks Entry & Report Card (সব ক্লাসেই সব সাবজেক্ট দেখাবে) */}
+        {/* CARD 2: Marks Entry & Report Card */}
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-4">
               <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">
-                3
+                2
               </span>
               <h2 className="text-base font-bold text-slate-800">Marks Entry & Result</h2>
             </div>
@@ -555,7 +411,7 @@ export default function Exams() {
                 </div>
               </div>
 
-              {/* Row 2: Subject (যেকোনো ক্লাসের জন্যই ৫টি সাবজেক্ট + All Subjects) & Student */}
+              {/* Row 2: Subject & Student */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Subject</label>
@@ -637,19 +493,19 @@ export default function Exams() {
             </form>
           </div>
 
-          <div className="flex gap-2 mt-4">
+          <div className="flex gap-3 mt-5">
             <button
               type="submit"
               form="marks-form"
               disabled={marksForm.subject_id === "ALL"}
-              className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white px-3 py-2.5 rounded-lg text-xs font-semibold transition"
+              className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
             >
               Save / Update Marks
             </button>
             <button
               type="button"
               onClick={handleViewReport}
-              className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2.5 rounded-lg text-xs font-semibold transition"
+              className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
             >
               View Report Card
             </button>
@@ -695,7 +551,6 @@ export default function Exams() {
             </button>
           </div>
 
-          {/* Summary Cards (শুধু All Subjects সিলেক্ট থাকলে দেখাবে) */}
           {!isShowingSingleSubject && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
@@ -736,7 +591,6 @@ export default function Exams() {
             </div>
           )}
 
-          {/* Subject-wise Marks Table */}
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
             <table className="w-full text-left border-collapse text-sm">
               <thead>

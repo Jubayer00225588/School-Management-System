@@ -1,8 +1,10 @@
 package routes
 
 import (
+	"net/http"
 	"school-management-backend/config"
 	"school-management-backend/controllers"
+	"school-management-backend/database"
 	"school-management-backend/middleware"
 	"school-management-backend/models"
 
@@ -47,6 +49,16 @@ func SetupRoutes(
 				academic.POST("/classes", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), academicCtrl.CreateClass)
 				academic.POST("/sections", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), academicCtrl.CreateSection)
 			}
+
+			// Teachers Directory
+			protected.GET("/teachers", func(c *gin.Context) {
+				var teachers []models.Teacher
+				if err := database.DB.Preload("User").Order("id asc").Find(&teachers).Error; err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+					return
+				}
+				c.JSON(http.StatusOK, gin.H{"status": "success", "data": teachers})
+			})
 
 			// Students
 			students := protected.Group("/students")
