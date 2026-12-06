@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 1u8hh3E0mk3BsoepRVu8agrMqe6ofuDPIN0DaifLz6ZPtCxZ0EVMABRAmIL0KKh
+\restrict 0ablKfTmY1Xu0W8KgnQQV1bwKUHLQs9wOBUEhUI18UjFH06ii7EIcmFG3URV2WQ
 
 -- Dumped from database version 16.16
 -- Dumped by pg_dump version 16.16
@@ -255,7 +255,10 @@ CREATE TABLE public.book_issues (
     issued_by bigint,
     created_at timestamp with time zone,
     updated_at timestamp with time zone,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    duration_days integer DEFAULT 7,
+    fine_paid boolean DEFAULT false,
+    remarks character varying(255) DEFAULT ''::character varying
 );
 
 
@@ -1112,6 +1115,20 @@ COPY public.academic_years (id, year, is_current, created_at, updated_at, delete
 --
 
 COPY public.assignment_submissions (id, assignment_id, student_id, submission_text, file_url, submitted_at, marks_obtained, feedback, status, created_at, updated_at, deleted_at) FROM stdin;
+1	1	175	\N	\N	2026-12-06 14:10:48.118838+00	19	very good	EVALUATED	2026-12-06 14:10:48.118838+00	2026-12-06 14:11:30.129509+00	\N
+4	1	176	\N	\N	2026-12-06 14:13:18.650077+00	15	good	EVALUATED	2026-12-06 14:13:18.650077+00	2026-12-06 14:14:52.859366+00	\N
+5	1	178	\N	\N	2026-12-06 14:13:20.846917+00	17	good	EVALUATED	2026-12-06 14:13:20.846917+00	2026-12-06 14:15:15.871593+00	\N
+10	1	179	\N	\N	2026-12-06 14:13:40.816921+00	16	good	EVALUATED	2026-12-06 14:13:40.816921+00	2026-12-06 14:15:19.102357+00	\N
+11	1	181	\N	\N	2026-12-06 14:13:43.718906+00	15	good	EVALUATED	2026-12-06 14:13:43.718906+00	2026-12-06 14:15:21.072763+00	\N
+14	1	185	\N	\N	2026-12-06 14:13:52.698094+00	20	very good	EVALUATED	2026-12-06 14:13:52.698094+00	2026-12-06 14:15:45.410752+00	\N
+15	1	186	\N	\N	2026-12-06 14:13:54.673456+00	20	very good	EVALUATED	2026-12-06 14:13:54.673456+00	2026-12-06 14:15:51.081083+00	\N
+12	1	189	\N	\N	2026-12-06 14:13:46.642312+00	18.5	good	EVALUATED	2026-12-06 14:13:46.642312+00	2026-12-06 14:16:13.939899+00	\N
+9	1	190	\N	\N	2026-12-06 14:13:37.84546+00	19	good	EVALUATED	2026-12-06 14:13:37.84546+00	2026-12-06 14:16:16.452815+00	\N
+8	1	191	\N	\N	2026-12-06 14:13:34.344911+00	19	good	EVALUATED	2026-12-06 14:13:34.344911+00	2026-12-06 14:16:18.068697+00	\N
+13	1	192	\N	\N	2026-12-06 14:13:48.246029+00	17	good	EVALUATED	2026-12-06 14:13:48.246029+00	2026-12-06 14:16:19.379277+00	\N
+7	1	193	\N	\N	2026-12-06 14:13:32.534881+00	14	good	EVALUATED	2026-12-06 14:13:32.534881+00	2026-12-06 14:16:21.609036+00	\N
+6	1	194	\N	\N	2026-12-06 14:13:30.860978+00	15	good	EVALUATED	2026-12-06 14:13:30.860978+00	2026-12-06 14:16:27.620929+00	\N
+44	1	177	\N	\N	2026-12-06 14:17:14.682269+00	20	good	EVALUATED	2026-12-06 14:17:14.682269+00	2026-12-06 14:17:23.878515+00	\N
 \.
 
 
@@ -1120,6 +1137,7 @@ COPY public.assignment_submissions (id, assignment_id, student_id, submission_te
 --
 
 COPY public.assignments (id, title, description, class_id, section_id, subject_id, teacher_id, due_date, max_marks, created_at, updated_at, deleted_at) FROM stdin;
+1	Structure and Functions of Plant Cell vs. Animal Cell (উদ্ভিদ কোষ ও প্রাণিকোষের গঠন ও কার্যাবলি)	Objective: To understand the structural differences and functional roles of major organelles in eukaryotic cells.\n\nInstructions for Students:\n\nLabeled Diagrams: Draw neat, hand-drawn, and clearly labeled diagrams of both a Plant Cell and an Animal Cell on A4 offset paper.\n\nOrganelle Functions: Briefly explain the structure and specific functions of the following 5 organelles:\n\nNucleus (নিউক্লিয়াস)\n\nMitochondria (মাইটোকন্ড্রিয়া)\n\nChloroplast (ক্লোরোপ্লাস্ট)\n\nEndoplasmic Reticulum (এন্ডোপ্লাজমিক রেটিকুলাম)\n\nGolgi Apparatus (গলগি বডি)\n\nComparative Table: Create a comparison table highlighting at least 6 key differences between plant cells and animal cells (e.g., cell wall, plastids, vacuoles, centrosome, and stored food).\n\nCritical Thinking Question: Why is Mitochondria called the "Powerhouse of the Cell"? Explain in 4–5 sentences.\n\nSubmission Guidelines:\n\nInclude a proper cover page with your Name, Class, Section, Roll Number, and Admission ID.\n\nUpload a clear scanned PDF of your assignment before the deadline.	5	9	1	9	2026-12-12	20	2026-12-06 13:52:27.424705+00	2026-12-06 13:52:27.424705+00	\N
 \.
 
 
@@ -44112,6 +44130,66 @@ COPY public.attendances (id, student_id, class_id, section_id, date, status, rem
 43198	56	2	3	2026-12-10	PRESENT		1	2026-12-05 21:11:27.700652+00	2026-12-05 21:11:27.700652+00	\N
 43199	82	2	4	2026-12-10	PRESENT		1	2026-12-05 21:11:27.700652+00	2026-12-05 21:11:27.700652+00	\N
 43200	215	1	2	2026-12-10	PRESENT		1	2026-12-05 21:11:27.700652+00	2026-12-05 21:11:27.700652+00	\N
+43201	14	1	1	2027-01-09	ABSENT		0	2026-12-06 12:49:18.046272+00	2026-12-06 12:49:18.046272+00	\N
+43202	17	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.051089+00	2026-12-06 12:49:18.051089+00	\N
+43203	18	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.052558+00	2026-12-06 12:49:18.052558+00	\N
+43204	19	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.054065+00	2026-12-06 12:49:18.054065+00	\N
+43205	20	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.055533+00	2026-12-06 12:49:18.055533+00	\N
+43206	21	1	1	2027-01-09	ABSENT		0	2026-12-06 12:49:18.056926+00	2026-12-06 12:49:18.056926+00	\N
+43207	22	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.058345+00	2026-12-06 12:49:18.058345+00	\N
+43208	23	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.059661+00	2026-12-06 12:49:18.059661+00	\N
+43209	24	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.061178+00	2026-12-06 12:49:18.061178+00	\N
+43210	25	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.062277+00	2026-12-06 12:49:18.062277+00	\N
+43211	26	1	1	2027-01-09	ABSENT		0	2026-12-06 12:49:18.063475+00	2026-12-06 12:49:18.063475+00	\N
+43212	27	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.064652+00	2026-12-06 12:49:18.064652+00	\N
+43213	28	1	1	2027-01-09	ABSENT		0	2026-12-06 12:49:18.065963+00	2026-12-06 12:49:18.065963+00	\N
+43214	29	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.067099+00	2026-12-06 12:49:18.067099+00	\N
+43215	30	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.068114+00	2026-12-06 12:49:18.068114+00	\N
+43216	31	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.069191+00	2026-12-06 12:49:18.069191+00	\N
+43217	32	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.070424+00	2026-12-06 12:49:18.070424+00	\N
+43218	33	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.071527+00	2026-12-06 12:49:18.071527+00	\N
+43219	34	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.072549+00	2026-12-06 12:49:18.072549+00	\N
+43220	216	1	1	2027-01-09	PRESENT		0	2026-12-06 12:49:18.073737+00	2026-12-06 12:49:18.073737+00	\N
+43221	14	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.377221+00	2026-12-06 12:50:52.377221+00	\N
+43222	17	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.378816+00	2026-12-06 12:50:52.378816+00	\N
+43223	18	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.380169+00	2026-12-06 12:50:52.380169+00	\N
+43224	19	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.381634+00	2026-12-06 12:50:52.381634+00	\N
+43225	20	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.382985+00	2026-12-06 12:50:52.382985+00	\N
+43226	21	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.383972+00	2026-12-06 12:50:52.383972+00	\N
+43227	22	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.384867+00	2026-12-06 12:50:52.384867+00	\N
+43228	23	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.385805+00	2026-12-06 12:50:52.385805+00	\N
+43229	24	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.386647+00	2026-12-06 12:50:52.386647+00	\N
+43230	25	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.387455+00	2026-12-06 12:50:52.387455+00	\N
+43231	26	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.388225+00	2026-12-06 12:50:52.388225+00	\N
+43232	27	1	1	2027-01-04	LATE		0	2026-12-06 12:50:52.389028+00	2026-12-06 12:50:52.389028+00	\N
+43233	28	1	1	2027-01-04	LATE		0	2026-12-06 12:50:52.389817+00	2026-12-06 12:50:52.389817+00	\N
+43234	29	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.390632+00	2026-12-06 12:50:52.390632+00	\N
+43235	30	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.391451+00	2026-12-06 12:50:52.391451+00	\N
+43236	31	1	1	2027-01-04	LATE		0	2026-12-06 12:50:52.392373+00	2026-12-06 12:50:52.392373+00	\N
+43237	32	1	1	2027-01-04	ABSENT		0	2026-12-06 12:50:52.393189+00	2026-12-06 12:50:52.393189+00	\N
+43238	33	1	1	2027-01-04	ABSENT		0	2026-12-06 12:50:52.394131+00	2026-12-06 12:50:52.394131+00	\N
+43239	34	1	1	2027-01-04	ABSENT		0	2026-12-06 12:50:52.395225+00	2026-12-06 12:50:52.395225+00	\N
+43240	216	1	1	2027-01-04	PRESENT		0	2026-12-06 12:50:52.396041+00	2026-12-06 12:50:52.396041+00	\N
+43241	35	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.552306+00	2026-12-06 12:53:24.821911+00	\N
+43242	36	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.554406+00	2026-12-06 12:53:24.826386+00	\N
+43243	37	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.556755+00	2026-12-06 12:53:24.827883+00	\N
+43244	38	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.558564+00	2026-12-06 12:53:24.829437+00	\N
+43245	39	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.560623+00	2026-12-06 12:53:24.8308+00	\N
+43246	40	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.562752+00	2026-12-06 12:53:24.83211+00	\N
+43247	41	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.564728+00	2026-12-06 12:53:24.833382+00	\N
+43248	42	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.566092+00	2026-12-06 12:53:24.834447+00	\N
+43249	43	1	2	2027-01-04	LATE		0	2026-12-06 12:52:39.567433+00	2026-12-06 12:53:24.835289+00	\N
+43250	44	1	2	2027-01-04	LATE		0	2026-12-06 12:52:39.568568+00	2026-12-06 12:53:24.836222+00	\N
+43251	45	1	2	2027-01-04	LATE		0	2026-12-06 12:52:39.569753+00	2026-12-06 12:53:24.837544+00	\N
+43252	46	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.570837+00	2026-12-06 12:53:24.840424+00	\N
+43253	47	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.572065+00	2026-12-06 12:53:24.841582+00	\N
+43254	48	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.573307+00	2026-12-06 12:53:24.84255+00	\N
+43255	49	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.574275+00	2026-12-06 12:53:24.843355+00	\N
+43256	50	1	2	2027-01-04	ABSENT		0	2026-12-06 12:52:39.575129+00	2026-12-06 12:53:24.844188+00	\N
+43257	51	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.576065+00	2026-12-06 12:53:24.845084+00	\N
+43258	52	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.577045+00	2026-12-06 12:53:24.845776+00	\N
+43259	53	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.578118+00	2026-12-06 12:53:24.846536+00	\N
+43260	215	1	2	2027-01-04	PRESENT		0	2026-12-06 12:52:39.579446+00	2026-12-06 12:53:24.847303+00	\N
 \.
 
 
@@ -44131,7 +44209,9 @@ COPY public.book_categories (id, name, created_at, updated_at, deleted_at) FROM 
 -- Data for Name: book_issues; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
-COPY public.book_issues (id, book_id, student_id, issue_date, due_date, return_date, fine_amount, status, issued_by, created_at, updated_at, deleted_at) FROM stdin;
+COPY public.book_issues (id, book_id, student_id, issue_date, due_date, return_date, fine_amount, status, issued_by, created_at, updated_at, deleted_at, duration_days, fine_paid, remarks) FROM stdin;
+2	3	17	2026-12-07	2026-12-14	\N	0	ISSUED	1	2026-12-06 13:39:05.05948+00	2026-12-06 13:39:05.05948+00	\N	7	f	
+1	1	17	2026-12-06	2026-12-09	2026-12-06	0	RETURNED	1	2026-12-06 13:35:50.431312+00	2026-12-06 13:40:08.487087+00	\N	3	t	Good 
 \.
 
 
@@ -44140,9 +44220,7 @@ COPY public.book_issues (id, book_id, student_id, issue_date, due_date, return_d
 --
 
 COPY public.books (id, title, author, isbn, category_id, quantity, available, shelf_number, created_at, updated_at, deleted_at) FROM stdin;
-1	Gitanjali	Rabindranath Tagore	978-0140449884	1	5	5	Shelf A-1	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
 2	Sanchita	Kazi Nazrul Islam	978-9844010123	1	6	6	Shelf A-1	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
-3	Chander Pahar	Bibhutibhushan Bandyopadhyay	978-8172152844	3	8	8	Shelf B-2	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
 4	A Brief History of Time	Stephen Hawking	978-0553380163	2	4	4	Shelf C-3	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
 5	Dipu Number Two	Muhammed Zafar Iqbal	978-9847000128	3	10	10	Shelf B-1	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
 6	Amar Bondhu Rashed	Muhammed Zafar Iqbal	978-9847000135	3	10	10	Shelf B-1	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
@@ -44154,6 +44232,8 @@ COPY public.books (id, title, author, isbn, category_id, quantity, available, sh
 12	Adventures of Huckleberry Finn	Mark Twain	978-0486280615	3	5	5	Shelf A-2	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
 13	Basic Discrete Mathematics & Logic	Kenneth Rosen	978-0073383095	4	4	4	Shelf D-1	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
 14	General Science for High School	Board Curriculum	978-9840001112	4	15	15	Shelf D-2	2026-09-28 14:33:37.832269+00	2026-09-28 14:33:37.832269+00	\N
+3	Chander Pahar	Bibhutibhushan Bandyopadhyay	978-8172152844	3	8	7	Shelf B-2	2026-09-28 14:33:37.832269+00	2026-12-06 13:39:05.05948+00	\N
+1	Gitanjali	Rabindranath Tagore	978-0140449884	1	5	5	Shelf A-1	2026-09-28 14:33:37.832269+00	2026-12-06 13:40:08.487087+00	\N
 \.
 
 
@@ -44205,6 +44285,11 @@ COPY public.exam_schedules (id, exam_id, class_id, subject_id, exam_date, full_m
 30	2	2	3	2026-12-03	100	33	2026-12-03 14:08:12.150244+00	2026-12-03 14:08:12.150244+00	\N
 31	2	2	4	2026-12-03	100	33	2026-12-03 14:08:24.015894+00	2026-12-03 14:08:24.015894+00	\N
 32	2	2	5	2026-12-03	100	33	2026-12-03 14:08:34.451015+00	2026-12-03 14:08:34.451015+00	\N
+33	1	1	1	2026-12-06	100	33	2026-12-06 12:56:32.235432+00	2026-12-06 12:56:32.235432+00	\N
+34	1	1	2	2026-12-06	100	33	2026-12-06 12:56:40.543336+00	2026-12-06 12:56:40.543336+00	\N
+35	1	1	3	2026-12-06	100	33	2026-12-06 12:56:48.575091+00	2026-12-06 12:56:48.575091+00	\N
+36	1	1	4	2026-12-06	100	33	2026-12-06 12:56:55.396662+00	2026-12-06 12:56:55.396662+00	\N
+37	1	1	5	2026-12-06	100	33	2026-12-06 12:57:04.521136+00	2026-12-06 12:57:04.521136+00	\N
 \.
 
 
@@ -44215,6 +44300,7 @@ COPY public.exam_schedules (id, exam_id, class_id, subject_id, exam_date, full_m
 COPY public.exams (id, title, academic_year_id, start_date, end_date, is_published, created_at, updated_at, deleted_at) FROM stdin;
 1	Final Examination	1	2026-12-04	2026-12-24	f	2026-12-02 16:47:54.866383+00	2026-12-02 16:47:54.866383+00	\N
 2	Terminal Exam 2026	1	2026-02-12	2026-02-28	f	2026-12-02 18:41:43.748394+00	2026-12-02 18:41:43.748394+00	\N
+3	MId term test exam 2027	1	2027-02-06	2027-02-14	f	2026-12-06 12:59:57.859173+00	2026-12-06 12:59:57.859173+00	\N
 \.
 
 
@@ -47019,11 +47105,7 @@ COPY public.fee_invoices (id, invoice_no, student_id, fee_structure_id, title, t
 2814	INV-JUL-0181	181	1	July - Monthly Tuition Fee	1500	1500	0	2026-07-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	July	Monthly Tuition Fee
 2815	INV-AUG-0181	181	1	August - Monthly Tuition Fee	1500	1500	0	2026-08-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	August	Monthly Tuition Fee
 2816	INV-SEP-0181	181	1	September - Monthly Tuition Fee	1500	1500	0	2026-09-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	September	Monthly Tuition Fee
-2817	INV-OCT-0181	181	1	October - Monthly Tuition Fee	1500	0	1500	2026-10-15	UNPAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	October	Monthly Tuition Fee
-2818	INV-NOV-0181	181	1	November - Monthly Tuition Fee	1500	0	1500	2026-11-15	UNPAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	November	Monthly Tuition Fee
-2819	INV-DEC-0181	181	1	December - Monthly Tuition Fee	1500	0	1500	2026-12-15	UNPAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	December	Monthly Tuition Fee
 2820	INV-EXM-APR-0181	181	2	April - Exam Fee (1st Term)	1000	1000	0	2026-04-10	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	April	Exam Fee
-2821	INV-EXM-AUG-0181	181	2	August - Exam Fee (Mid-Term)	1000	0	1000	2026-08-10	UNPAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	August	Exam Fee
 2822	INV-EXM-DEC-0181	181	2	December - Exam Fee (Final)	1000	0	1000	2026-12-10	UNPAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	December	Exam Fee
 2823	INV-ADM-2026-0182	182	3	January - Admission Fee	5000	5000	0	2026-01-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	January	Admission Fee
 2824	INV-LAB-2026-0182	182	4	January - Library & Lab Fee	800	800	0	2026-01-20	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	January	Library & Lab Fee
@@ -47062,6 +47144,9 @@ COPY public.fee_invoices (id, invoice_no, student_id, fee_structure_id, title, t
 2857	INV-ADM-2026-0184	184	3	January - Admission Fee	5000	5000	0	2026-01-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	January	Admission Fee
 2858	INV-LAB-2026-0184	184	4	January - Library & Lab Fee	800	800	0	2026-01-20	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	January	Library & Lab Fee
 2859	INV-JAN-0184	184	1	January - Monthly Tuition Fee	1500	1500	0	2026-01-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	January	Monthly Tuition Fee
+2818	INV-NOV-0181	181	1	November - Monthly Tuition Fee	1500	1500	0	2026-11-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-06 13:08:05.60671+00	\N	November	Monthly Tuition Fee
+2819	INV-DEC-0181	181	1	December - Monthly Tuition Fee	1500	1500	0	2026-12-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-06 13:08:05.614744+00	\N	December	Monthly Tuition Fee
+2821	INV-EXM-AUG-0181	181	2	August - Exam Fee (Mid-Term)	1000	1000	0	2026-08-10	PAID	2026-12-04 18:11:33.889684+00	2026-12-06 13:08:05.622882+00	\N	August	Exam Fee
 2860	INV-FEB-0184	184	1	February - Monthly Tuition Fee	1500	1500	0	2026-02-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	February	Monthly Tuition Fee
 2861	INV-MAR-0184	184	1	March - Monthly Tuition Fee	1500	1500	0	2026-03-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	March	Monthly Tuition Fee
 2862	INV-APR-0184	184	1	April - Monthly Tuition Fee	1500	1500	0	2026-04-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-04 18:11:33.889684+00	\N	April	Monthly Tuition Fee
@@ -47616,6 +47701,19 @@ COPY public.fee_invoices (id, invoice_no, student_id, fee_structure_id, title, t
 3408	INV-DEC-0216	216	1	December - Monthly Tuition Fee	1500	1500	0	2026-12-15	PAID	2026-12-06 10:32:59.729772+00	2026-12-06 10:34:19.273954+00	\N	December	Monthly Tuition Fee
 3409	INV-EXM-AUG-0216	216	2	August - Exam Fee (Mid-Term)	1000	1000	0	2026-08-10	PAID	2026-12-06 10:32:59.731016+00	2026-12-06 10:34:19.277811+00	\N	August	Exam Fee
 3410	INV-EXM-DEC-0216	216	2	December - Exam Fee (Final)	1000	1000	0	2026-12-10	PAID	2026-12-06 10:32:59.731941+00	2026-12-06 10:34:19.281645+00	\N	December	Exam Fee
+3411	INV-ADM-MAY-0217	217	3	May - Admission Fee	5000	0	5000	2026-05-20	UNPAID	2026-12-06 12:44:38.297281+00	2026-12-06 12:44:38.297281+00	\N	May	Admission Fee
+3412	INV-LAB-MAY-0217	217	4	May - Library & Lab Fee	800	0	800	2026-05-20	UNPAID	2026-12-06 12:44:38.299799+00	2026-12-06 12:44:38.299799+00	\N	May	Library & Lab Fee
+3413	INV-MAY-0217	217	1	May - Monthly Tuition Fee	1500	0	1500	2026-05-15	UNPAID	2026-12-06 12:44:38.301163+00	2026-12-06 12:44:38.301163+00	\N	May	Monthly Tuition Fee
+3414	INV-JUN-0217	217	1	June - Monthly Tuition Fee	1500	0	1500	2026-06-15	UNPAID	2026-12-06 12:44:38.302341+00	2026-12-06 12:44:38.302341+00	\N	June	Monthly Tuition Fee
+3415	INV-JUL-0217	217	1	July - Monthly Tuition Fee	1500	0	1500	2026-07-15	UNPAID	2026-12-06 12:44:38.303465+00	2026-12-06 12:44:38.303465+00	\N	July	Monthly Tuition Fee
+3416	INV-AUG-0217	217	1	August - Monthly Tuition Fee	1500	0	1500	2026-08-15	UNPAID	2026-12-06 12:44:38.304553+00	2026-12-06 12:44:38.304553+00	\N	August	Monthly Tuition Fee
+3417	INV-SEP-0217	217	1	September - Monthly Tuition Fee	1500	0	1500	2026-09-15	UNPAID	2026-12-06 12:44:38.305674+00	2026-12-06 12:44:38.305674+00	\N	September	Monthly Tuition Fee
+3418	INV-OCT-0217	217	1	October - Monthly Tuition Fee	1500	0	1500	2026-10-15	UNPAID	2026-12-06 12:44:38.307015+00	2026-12-06 12:44:38.307015+00	\N	October	Monthly Tuition Fee
+3419	INV-NOV-0217	217	1	November - Monthly Tuition Fee	1500	0	1500	2026-11-15	UNPAID	2026-12-06 12:44:38.30819+00	2026-12-06 12:44:38.30819+00	\N	November	Monthly Tuition Fee
+3420	INV-DEC-0217	217	1	December - Monthly Tuition Fee	1500	0	1500	2026-12-15	UNPAID	2026-12-06 12:44:38.309361+00	2026-12-06 12:44:38.309361+00	\N	December	Monthly Tuition Fee
+3421	INV-EXM-AUG-0217	217	2	August - Exam Fee (Mid-Term)	1000	0	1000	2026-08-10	UNPAID	2026-12-06 12:44:38.310573+00	2026-12-06 12:44:38.310573+00	\N	August	Exam Fee
+3422	INV-EXM-DEC-0217	217	2	December - Exam Fee (Final)	1000	0	1000	2026-12-10	UNPAID	2026-12-06 12:44:38.31183+00	2026-12-06 12:44:38.31183+00	\N	December	Exam Fee
+2817	INV-OCT-0181	181	1	October - Monthly Tuition Fee	1500	1500	0	2026-10-15	PAID	2026-12-04 18:11:33.889684+00	2026-12-06 13:08:05.595548+00	\N	October	Monthly Tuition Fee
 \.
 
 
@@ -50805,6 +50903,10 @@ COPY public.fee_payments (id, invoice_id, receipt_no, amount_paid, payment_metho
 3196	3408	REC-3408-1796553259	1500	CASH		2026-12-06	1	2026-12-06 10:34:19.273704+00	2026-12-06 10:34:19.273704+00	\N
 3197	3409	REC-3409-1796553259	1000	CASH		2026-12-06	1	2026-12-06 10:34:19.277567+00	2026-12-06 10:34:19.277567+00	\N
 3198	3410	REC-3410-1796553259	1000	CASH		2026-12-06	1	2026-12-06 10:34:19.281409+00	2026-12-06 10:34:19.281409+00	\N
+3199	2817	REC-2817-1796562485	1500	BANK		2026-12-06	1	2026-12-06 13:08:05.589232+00	2026-12-06 13:08:05.589232+00	\N
+3200	2818	REC-2818-1796562485	1500	BANK		2026-12-06	1	2026-12-06 13:08:05.605907+00	2026-12-06 13:08:05.605907+00	\N
+3201	2819	REC-2819-1796562485	1500	BANK		2026-12-06	1	2026-12-06 13:08:05.613974+00	2026-12-06 13:08:05.613974+00	\N
+3202	2821	REC-2821-1796562485	1000	BANK		2026-12-06	1	2026-12-06 13:08:05.622133+00	2026-12-06 13:08:05.622133+00	\N
 \.
 
 
@@ -51834,6 +51936,11 @@ COPY public.marks (id, exam_schedule_id, student_id, obtained_marks, grade, grad
 1011	30	55	76	A	4	Evaluated	1	2026-12-03 14:08:12.312509+00	2026-12-03 14:08:12.312509+00	\N
 1012	31	55	88	A+	5	Evaluated	1	2026-12-03 14:08:24.034536+00	2026-12-03 14:08:24.034536+00	\N
 1013	32	55	92	A+	5	Evaluated	1	2026-12-03 14:08:34.467363+00	2026-12-03 14:08:34.467363+00	\N
+1014	33	216	96	A+	5	Evaluated	1	2026-12-06 12:56:32.250535+00	2026-12-06 12:56:32.250535+00	\N
+1015	34	216	75	A	4	Evaluated	1	2026-12-06 12:56:40.554157+00	2026-12-06 12:56:40.554157+00	\N
+1016	35	216	91	A+	5	Evaluated	1	2026-12-06 12:56:48.58528+00	2026-12-06 12:56:48.58528+00	\N
+1017	36	216	87	A+	5	Evaluated	1	2026-12-06 12:56:55.407071+00	2026-12-06 12:56:55.407071+00	\N
+1018	37	216	90	A+	5	Evaluated	1	2026-12-06 12:57:04.531811+00	2026-12-06 12:57:04.531811+00	\N
 \.
 
 
@@ -51853,6 +51960,7 @@ COPY public.notices (id, title, content, target_audience, class_id, published_da
 12	Durga Puja & Autumn Vacation Notice 2026	The school will remain closed from October 18 to October 22, 2026 on the occasion of Sri Sri Durga Puja and Lakshmi Puja. Classes will resume as usual on October 24, 2026.	ALL	\N	2026-10-14	1	2026-12-04 18:28:42.489302+00	2026-12-04 18:28:42.489302+00	\N	VACATION	f
 13	Annual / Final Examination 2026 & Full Dues Clearance	The Annual Final Examination 2026 for promotion to the next class will start on December 12, 2026. All students must clear their December Final Exam Fee (? 1,000) and all remaining monthly tuition dues up to December by December 8, 2026.	ALL	\N	2026-11-28	1	2026-12-04 18:28:42.489302+00	2026-12-04 18:28:42.489302+00	\N	EXAM	t
 14	Victory Day (16th December) & Winter Vacation Notice	Victory Day will be celebrated with a cultural program and prize-giving ceremony on December 16, 2026. Following the publication of Annual Results on December 24, Winter Vacation will run from December 25 to December 31, 2026.	ALL	\N	2026-12-10	1	2026-12-04 18:28:42.489302+00	2026-12-04 18:28:42.489302+00	\N	VACATION	f
+15	Mid term test	Mid term test examination 2027 will help 	ALL	\N	2027-01-29	1	2026-12-06 13:01:50.577674+00	2026-12-06 13:03:00.213227+00	\N	EXAM	t
 \.
 
 
@@ -52087,6 +52195,7 @@ COPY public.students (id, user_id, admission_no, roll_no, class_id, section_id, 
 82	273	70208	08	2	4	1	Rafiqul Karim	01707040000			House #18, Mirabazar, Sylhet	2026-12-02 12:32:00.378589+00	2026-12-02 13:09:29.792875+00	\N
 215	406	60220	20	1	2	1	Md Asifur Rahman	01734565478			Cox Bazar	2026-12-03 14:14:04.554209+00	2026-12-03 14:14:04.554209+00	\N
 216	420	60102	02	1	1	1	Md Alinur Rahman	01966556545			Rangpur, Sadar	2026-12-06 10:32:59.715089+00	2026-12-06 10:33:24.822687+00	\N
+217	421	90121	21	4	7	1	Chikon siam	01876543245			Leck city,sylhet	2026-12-06 12:44:38.290961+00	2026-12-06 12:44:38.290961+00	\N
 \.
 
 
@@ -52343,6 +52452,7 @@ COPY public.users (id, name, email, password, role, status, created_at, updated_
 411	Rezaul Karim	rezaul.english@edumanage.edu.bd	$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy	TEACHER	INACTIVE	2026-12-03 17:49:52.21084+00	2026-12-04 13:04:15.569573+00	\N
 419	Dr. Jabeer Ibn Saif	jubayeribnsaif98@gmail.com	$2a$10$I8WUCzoAQzKArx4FjsebRuxWP4faVRy1ukhU6cxoAUh3Z8Hfkw5uW	TEACHER	ACTIVE	2026-12-04 13:13:51.941526+00	2026-12-04 13:34:30.647511+00	\N
 420	Moin Khan	60102@student.local	$2a$10$9Nebd5lEEC7eL.o./jjFZeoztA9jyxW4oOfzlA2E/Q4QUcYVqNhIW	STUDENT	ACTIVE	2026-12-06 10:32:59.712645+00	2026-12-06 10:33:24.82482+00	\N
+421	Siyam	90121@student.local	$2a$10$THl24vUDv8qDCcgIuDeKCOpNbLRikfTbaxJ6RUtY7RfBBoyvNC.JK	STUDENT	ACTIVE	2026-12-06 12:44:38.289167+00	2026-12-06 12:44:38.289167+00	\N
 \.
 
 
@@ -52357,21 +52467,21 @@ SELECT pg_catalog.setval('public.academic_years_id_seq', 1, false);
 -- Name: assignment_submissions_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.assignment_submissions_id_seq', 1, false);
+SELECT pg_catalog.setval('public.assignment_submissions_id_seq', 46, true);
 
 
 --
 -- Name: assignments_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.assignments_id_seq', 1, false);
+SELECT pg_catalog.setval('public.assignments_id_seq', 1, true);
 
 
 --
 -- Name: attendances_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.attendances_id_seq', 43200, true);
+SELECT pg_catalog.setval('public.attendances_id_seq', 43260, true);
 
 
 --
@@ -52385,7 +52495,7 @@ SELECT pg_catalog.setval('public.book_categories_id_seq', 1, false);
 -- Name: book_issues_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.book_issues_id_seq', 1, false);
+SELECT pg_catalog.setval('public.book_issues_id_seq', 2, true);
 
 
 --
@@ -52406,28 +52516,28 @@ SELECT pg_catalog.setval('public.classes_id_seq', 5, true);
 -- Name: exam_schedules_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.exam_schedules_id_seq', 32, true);
+SELECT pg_catalog.setval('public.exam_schedules_id_seq', 37, true);
 
 
 --
 -- Name: exams_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.exams_id_seq', 2, true);
+SELECT pg_catalog.setval('public.exams_id_seq', 3, true);
 
 
 --
 -- Name: fee_invoices_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.fee_invoices_id_seq', 3410, true);
+SELECT pg_catalog.setval('public.fee_invoices_id_seq', 3422, true);
 
 
 --
 -- Name: fee_payments_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.fee_payments_id_seq', 3198, true);
+SELECT pg_catalog.setval('public.fee_payments_id_seq', 3202, true);
 
 
 --
@@ -52448,14 +52558,14 @@ SELECT pg_catalog.setval('public.fee_types_id_seq', 1, true);
 -- Name: marks_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.marks_id_seq', 1013, true);
+SELECT pg_catalog.setval('public.marks_id_seq', 1018, true);
 
 
 --
 -- Name: notices_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.notices_id_seq', 14, true);
+SELECT pg_catalog.setval('public.notices_id_seq', 15, true);
 
 
 --
@@ -52476,7 +52586,7 @@ SELECT pg_catalog.setval('public.sections_id_seq', 10, true);
 -- Name: students_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.students_id_seq', 216, true);
+SELECT pg_catalog.setval('public.students_id_seq', 217, true);
 
 
 --
@@ -52497,7 +52607,7 @@ SELECT pg_catalog.setval('public.teachers_id_seq', 21, true);
 -- Name: users_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
-SELECT pg_catalog.setval('public.users_id_seq', 420, true);
+SELECT pg_catalog.setval('public.users_id_seq', 421, true);
 
 
 --
@@ -53199,5 +53309,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 1u8hh3E0mk3BsoepRVu8agrMqe6ofuDPIN0DaifLz6ZPtCxZ0EVMABRAmIL0KKh
+\unrestrict 0ablKfTmY1Xu0W8KgnQQV1bwKUHLQs9wOBUEhUI18UjFH06ii7EIcmFG3URV2WQ
 

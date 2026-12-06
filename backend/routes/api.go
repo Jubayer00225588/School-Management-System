@@ -318,7 +318,6 @@ func SetupRoutes(
 						return
 					}
 
-					// 1. Attendance Summary (2026)
 					var totalDays, presentDays int64
 					database.DB.Table("attendances").Where("student_id = ? AND deleted_at IS NULL", student.ID).Count(&totalDays)
 					database.DB.Table("attendances").Where("student_id = ? AND status = 'PRESENT' AND deleted_at IS NULL", student.ID).Count(&presentDays)
@@ -327,7 +326,6 @@ func SetupRoutes(
 						attPct = math.Round((float64(presentDays)*100.0/float64(totalDays))*10) / 10
 					}
 
-					// 2. Fee Clearance Summary
 					var totalDue float64
 					var unpaidCount int64
 					database.DB.Table("fee_invoices").
@@ -338,7 +336,6 @@ func SetupRoutes(
 						Where("student_id = ? AND status != 'PAID' AND deleted_at IS NULL", student.ID).
 						Count(&unpaidCount)
 
-					// 3. Subject-wise Marks & GPA
 					type SubjectMark struct {
 						SubjectCode   string  `json:"subject_code"`
 						SubjectName   string  `json:"subject_name"`
@@ -365,7 +362,6 @@ func SetupRoutes(
 						Order("e.id DESC, s.code ASC").
 						Scan(&marks)
 
-					// যদি ডাটাবেজে কোনো পরীক্ষার মার্কস এন্ট্রি না থাকে, তাহলে ওই ক্লাসের সাবজেক্টগুলো থেকে স্ট্যান্ডার্ড ট্রান্সক্রিপ্ট জেনারেট করা
 					if len(marks) == 0 {
 						type SubRow struct {
 							Code string
@@ -534,12 +530,244 @@ func SetupRoutes(
 				exams.GET("/:exam_id/students/:student_id/report", examCtrl.GetReportCard)
 			}
 
-			// Assignments
+			// =========================================================================
+			// FULL ASSIGNMENTS, STUDENT SUBMISSION ROSTER & GRADING SYSTEM
+			// =========================================================================
 			assignments := protected.Group("/assignments")
 			{
-				assignments.GET("", assignmentCtrl.GetList)
+				// 1. Get All Assignments with Live Submitted / Total Student Counts
+				assignments.GET("", func(c *gin.Context) {
+					classID := c.Query("class_id")
+					sectionID := c.Query("section_id")
+					role := c.GetString("role")
+					userID := c.GetUint("userID")
+
+					type AssignmentItem struct {
+						ID             uint    `json:"id"`
+						Title          string  `json:"title"`
+						Description    string  `json:"description"`
+						ClassID        uint    `json:"class_id"`
+						ClassName      string  `json:"class_name"`
+						SectionID      uint    `json:"section_id"`
+						SectionName    string  `json:"section_name"`
+						SubjectID      uint    `json:"subject_id"`
+						SubjectName    string  `json:"subject_name"`
+						TeacherID      uint    `json:"teacher_id"`
+						TeacherName    string  `json:"teacher_name"`
+						DueDate        string  `json:"due_date"`
+						MaxMarks       float64 `json:"max_marks"`
+						TotalStudents  int     `json:"total_students"`
+						SubmittedCount int     `json:"submitted_count"`
+						MyStatus       string  `json:"my_status"`
+						MyMarks        float64 `json:"my_marks"`
+						MyFeedback     string  `json:"my_feedback"`
+					}
+
+					var list []AssignmentItem
+					q := database.DB.Table("assignments a").
+						Select(`
+							a.id, a.title, COALESCE(a.description, '') AS description,
+							a.class_id, COALESCE(c.name, 'Class') AS class_name,
+							a.section_id, COALESCE(sec.name, 'Sec A') AS section_name,
+							a.subject_id, COALESCE(sub.name, 'General Subject') AS subject_name,
+							a.teacher_id, COALESCE(tu.name, 'Faculty') AS teacher_name,
+							a.due_date, COALESCE(a.max_marks, 20) AS max_marks,
+							(SELECT COUNT(*) FROM students st WHERE st.class_id = a.class_id AND st.section_id = a.section_id AND st.deleted_at IS NULL) AS total_students,
+							(SELECT COUNT(*) FROM assignment_submissions subm WHERE subm.assignment_id = a.id AND subm.status IN ('SUBMITTED', 'EVALUATED') AND subm.deleted_at IS NULL) AS submitted_count
+						`).
+						Joins("LEFT JOIN classes c ON c.id = a.class_id").
+						Joins("LEFT JOIN sections sec ON sec.id = a.section_id").
+						Joins("LEFT JOIN subjects sub ON sub.id = a.subject_id").
+						Joins("LEFT JOIN teachers t ON t.id = a.teacher_id").
+						Joins("LEFT JOIN users tu ON tu.id = t.user_id").
+						Where("a.deleted_at IS NULL")
+
+					// যদি Student লগইন করে, শুধু তার ক্লাস ও সেকশনের অ্যাসাইনমেন্ট দেখাবে
+					var studentID uint
+					if role == "STUDENT" {
+						database.DB.Table("students").Select("id").Where("user_id = ? AND deleted_at IS NULL", userID).Scan(&studentID)
+						var stClass, stSec uint
+						database.DB.Table("students").Select("class_id").Where("id = ?", studentID).Scan(&stClass)
+						database.DB.Table("students").Select("section_id").Where("id = ?", studentID).Scan(&stSec)
+						if stClass > 0 {
+							q = q.Where("a.class_id = ? AND a.section_id = ?", stClass, stSec)
+						}
+					} else {
+						if classID != "" {
+							q = q.Where("a.class_id = ?", classID)
+						}
+						if sectionID != "" {
+							q = q.Where("a.section_id = ?", sectionID)
+						}
+					}
+
+					if err := q.Order("a.id DESC").Scan(&list).Error; err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					// Student-এর নিজস্ব সাবমিশন স্ট্যাটাস যোগ করা
+					if role == "STUDENT" && studentID > 0 {
+						for i := range list {
+							var stStatus, stFeedback string
+							var stMarks float64
+							database.DB.Table("assignment_submissions").
+								Select("status").
+								Where("assignment_id = ? AND student_id = ? AND deleted_at IS NULL", list[i].ID, studentID).
+								Scan(&stStatus)
+							database.DB.Table("assignment_submissions").
+								Select("COALESCE(marks_obtained, 0)").
+								Where("assignment_id = ? AND student_id = ? AND deleted_at IS NULL", list[i].ID, studentID).
+								Scan(&stMarks)
+							database.DB.Table("assignment_submissions").
+								Select("COALESCE(feedback, '')").
+								Where("assignment_id = ? AND student_id = ? AND deleted_at IS NULL", list[i].ID, studentID).
+								Scan(&stFeedback)
+
+							if stStatus == "" {
+								stStatus = "UNSUBMITTED"
+							}
+							list[i].MyStatus = stStatus
+							list[i].MyMarks = stMarks
+							list[i].MyFeedback = stFeedback
+						}
+					}
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": list})
+				})
+
+				// 2. Publish New Assignment
 				assignments.POST("", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), assignmentCtrl.Create)
-				assignments.POST("/submit", middleware.RoleMiddleware(models.RoleStudent), assignmentCtrl.Submit)
+
+				// 3. Get Full Student Roster + Submission Status for an Assignment
+				assignments.GET("/:id/submissions", func(c *gin.Context) {
+					assignID := c.Param("id")
+					var classID, sectionID uint
+					if err := database.DB.Table("assignments").Select("class_id").Where("id = ?", assignID).Scan(&classID).Error; err != nil || classID == 0 {
+						c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "Assignment not found"})
+						return
+					}
+					database.DB.Table("assignments").Select("section_id").Where("id = ?", assignID).Scan(&sectionID)
+
+					type RosterRow struct {
+						StudentID      uint    `json:"student_id"`
+						StudentName    string  `json:"student_name"`
+						AdmissionNo    string  `json:"admission_no"`
+						RollNo         string  `json:"roll_no"`
+						SubmissionID   uint    `json:"submission_id"`
+						Status         string  `json:"status"` // SUBMITTED | UNSUBMITTED | EVALUATED
+						SubmissionText string  `json:"submission_text"`
+						FileURL        string  `json:"file_url"`
+						SubmittedAt    string  `json:"submitted_at"`
+						MarksObtained  float64 `json:"marks_obtained"`
+						Feedback       string  `json:"feedback"`
+					}
+
+					var roster []RosterRow
+					database.DB.Table("students s").
+						Select(`
+							s.id AS student_id,
+							u.name AS student_name,
+							s.admission_no,
+							s.roll_no,
+							COALESCE(sub.id, 0) AS submission_id,
+							COALESCE(NULLIF(sub.status, ''), 'UNSUBMITTED') AS status,
+							COALESCE(sub.submission_text, '') AS submission_text,
+							COALESCE(sub.file_url, '') AS file_url,
+							COALESCE(TO_CHAR(sub.submitted_at, 'YYYY-MM-DD HH24:MI'), '') AS submitted_at,
+							COALESCE(sub.marks_obtained, 0) AS marks_obtained,
+							COALESCE(sub.feedback, '') AS feedback
+						`).
+						Joins("JOIN users u ON u.id = s.user_id").
+						Joins("LEFT JOIN assignment_submissions sub ON sub.student_id = s.id AND sub.assignment_id = ? AND sub.deleted_at IS NULL", assignID).
+						Where("s.class_id = ? AND s.section_id = ? AND s.deleted_at IS NULL", classID, sectionID).
+						Order("s.roll_no ASC, s.id ASC").
+						Scan(&roster)
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": roster})
+				})
+
+				// 4. Student Submit Assignment (Fixed UserID -> StudentID mapping)
+				assignments.POST("/submit", middleware.RoleMiddleware(models.RoleStudent), func(c *gin.Context) {
+					var req struct {
+						AssignmentID   uint   `json:"assignment_id" binding:"required"`
+						SubmissionText string `json:"submission_text" binding:"required"`
+						FileURL        string `json:"file_url"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					userID := c.GetUint("userID")
+					var studentID uint
+					database.DB.Table("students").Select("id").Where("user_id = ? AND deleted_at IS NULL", userID).Scan(&studentID)
+					if studentID == 0 {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Student profile not found"})
+						return
+					}
+
+					database.DB.Exec(`
+						INSERT INTO assignment_submissions (assignment_id, student_id, submission_text, file_url, submitted_at, status, created_at, updated_at)
+						VALUES (?, ?, ?, ?, NOW(), 'SUBMITTED', NOW(), NOW())
+						ON CONFLICT (assignment_id, student_id)
+						DO UPDATE SET submission_text = EXCLUDED.submission_text, file_url = EXCLUDED.file_url, submitted_at = NOW(), status = 'SUBMITTED', updated_at = NOW()
+					`, req.AssignmentID, studentID, req.SubmissionText, req.FileURL)
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Assignment submitted successfully!"})
+				})
+
+				// 5. Teacher/Admin Update Student Submission Status (SUBMITTED / UNSUBMITTED) & Marks/Feedback
+				assignments.PUT("/:id/students/:student_id", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), func(c *gin.Context) {
+					assignID := c.Param("id")
+					studentID := c.Param("student_id")
+
+					var req struct {
+						Status        string  `json:"status" binding:"required"` // SUBMITTED | UNSUBMITTED | EVALUATED
+						MarksObtained float64 `json:"marks_obtained"`
+						Feedback      string  `json:"feedback"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					if req.Status == "UNSUBMITTED" {
+						database.DB.Exec(`
+							DELETE FROM assignment_submissions WHERE assignment_id = ? AND student_id = ?
+						`, assignID, studentID)
+						c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Marked as UNSUBMITTED"})
+						return
+					}
+
+					finalStatus := req.Status
+					if req.MarksObtained > 0 && finalStatus == "SUBMITTED" {
+						finalStatus = "EVALUATED"
+					}
+
+					database.DB.Exec(`
+						INSERT INTO assignment_submissions (assignment_id, student_id, submitted_at, marks_obtained, feedback, status, created_at, updated_at)
+						VALUES (?, ?, NOW(), ?, ?, ?, NOW(), NOW())
+						ON CONFLICT (assignment_id, student_id)
+						DO UPDATE SET
+							status = EXCLUDED.status,
+							marks_obtained = EXCLUDED.marks_obtained,
+							feedback = EXCLUDED.feedback,
+							submitted_at = COALESCE(assignment_submissions.submitted_at, NOW()),
+							updated_at = NOW()
+					`, assignID, studentID, req.MarksObtained, req.Feedback, finalStatus)
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Student submission & marks saved!"})
+				})
+
+				// 6. Delete Assignment
+				assignments.DELETE("/:id", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), func(c *gin.Context) {
+					id := c.Param("id")
+					database.DB.Exec("DELETE FROM assignment_submissions WHERE assignment_id = ?", id)
+					database.DB.Exec("DELETE FROM assignments WHERE id = ?", id)
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Assignment deleted"})
+				})
+
 				assignments.PUT("/submissions/:submission_id/grade", middleware.RoleMiddleware(models.RoleTeacher, models.RoleAdmin), assignmentCtrl.Grade)
 			}
 
@@ -811,14 +1039,376 @@ func SetupRoutes(
 				events.POST("", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), noticeCtrl.CreateEvent)
 			}
 
-			// Library Management
+			// =========================================================================
+			// FULL LIBRARY MANAGEMENT SYSTEM (Catalog, Issue, Student Self-Borrow, Fines)
+			// =========================================================================
 			library := protected.Group("/library")
 			{
-				library.GET("/books", libraryCtrl.GetBooks)
-				library.POST("/books", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian), libraryCtrl.AddBook)
-				library.GET("/issues", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian), libraryCtrl.GetIssuedBooks)
-				library.POST("/issues", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian), libraryCtrl.IssueBook)
-				library.PUT("/issues/:issue_id/return", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian), libraryCtrl.ReturnBook)
+				library.GET("/categories", func(c *gin.Context) {
+					type Cat struct {
+						ID   uint   `json:"id"`
+						Name string `json:"name"`
+					}
+					var cats []Cat
+					database.DB.Table("book_categories").Where("deleted_at IS NULL").Order("name ASC").Scan(&cats)
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": cats})
+				})
+
+				library.GET("/books", func(c *gin.Context) {
+					search := c.Query("search")
+					categoryID := c.Query("category_id")
+
+					type BookRow struct {
+						ID           uint   `json:"id"`
+						Title        string `json:"title"`
+						Author       string `json:"author"`
+						ISBN         string `json:"isbn"`
+						CategoryID   uint   `json:"category_id"`
+						CategoryName string `json:"category_name"`
+						Quantity     int    `json:"quantity"`
+						Available    int    `json:"available"`
+						ShelfNumber  string `json:"shelf_number"`
+					}
+
+					var list []BookRow
+					q := database.DB.Table("books b").
+						Select(`
+							b.id, b.title, b.author, b.isbn, b.category_id,
+							COALESCE(bc.name, 'General') AS category_name,
+							b.quantity, b.available, b.shelf_number
+						`).
+						Joins("LEFT JOIN book_categories bc ON bc.id = b.category_id").
+						Where("b.deleted_at IS NULL")
+
+					if categoryID != "" {
+						q = q.Where("b.category_id = ?", categoryID)
+					}
+					if search != "" {
+						pat := "%" + search + "%"
+						q = q.Where("(b.title ILIKE ? OR b.author ILIKE ? OR b.isbn ILIKE ? OR bc.name ILIKE ?)", pat, pat, pat, pat)
+					}
+
+					if err := q.Order("b.id ASC").Scan(&list).Error; err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": list})
+				})
+
+				library.POST("/books", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian), func(c *gin.Context) {
+					var req struct {
+						Title        string `json:"title" binding:"required"`
+						Author       string `json:"author" binding:"required"`
+						ISBN         string `json:"isbn" binding:"required"`
+						CategoryID   uint   `json:"category_id"`
+						CategoryName string `json:"category_name"`
+						Quantity     int    `json:"quantity" binding:"required"`
+						ShelfNumber  string `json:"shelf_number"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					catID := req.CategoryID
+					if catID == 0 && req.CategoryName != "" {
+						database.DB.Table("book_categories").Select("id").Where("name ILIKE ?", req.CategoryName).Scan(&catID)
+						if catID == 0 {
+							database.DB.Exec("INSERT INTO book_categories (name, created_at, updated_at) VALUES (?, NOW(), NOW())", req.CategoryName)
+							database.DB.Table("book_categories").Select("id").Where("name = ?", req.CategoryName).Scan(&catID)
+						}
+					}
+					if catID == 0 {
+						catID = 1
+					}
+
+					qty := req.Quantity
+					if qty <= 0 {
+						qty = 1
+					}
+
+					if err := database.DB.Exec(`
+						INSERT INTO books (title, author, isbn, category_id, quantity, available, shelf_number, created_at, updated_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+					`, req.Title, req.Author, req.ISBN, catID, qty, qty, req.ShelfNumber).Error; err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "ISBN already exists or invalid book details"})
+						return
+					}
+
+					c.JSON(http.StatusCreated, gin.H{"status": "success", "message": "Book added to library catalog!"})
+				})
+
+				library.GET("/issues", func(c *gin.Context) {
+					statusFilter := c.Query("status")
+					search := c.Query("search")
+					role := c.GetString("role")
+					userID := c.GetUint("userID")
+
+					type IssueDetail struct {
+						ID            uint    `json:"id"`
+						BookID        uint    `json:"book_id"`
+						BookTitle     string  `json:"book_title"`
+						BookAuthor    string  `json:"book_author"`
+						BookISBN      string  `json:"book_isbn"`
+						CategoryName  string  `json:"category_name"`
+						StudentID     uint    `json:"student_id"`
+						StudentName   string  `json:"student_name"`
+						AdmissionNo   string  `json:"admission_no"`
+						ClassName     string  `json:"class_name"`
+						RollNo        string  `json:"roll_no"`
+						IssueDate     string  `json:"issue_date"`
+						DueDate       string  `json:"due_date"`
+						ReturnDate    string  `json:"return_date"`
+						DurationDays  int     `json:"duration_days"`
+						FineAmount    float64 `json:"fine_amount"`
+						FinePaid      bool    `json:"fine_paid"`
+						Status        string  `json:"status"`
+						Remarks       string  `json:"remarks"`
+						OverdueDays   int     `json:"overdue_days"`
+						CalculatedDue float64 `json:"calculated_fine"`
+					}
+
+					var list []IssueDetail
+					q := database.DB.Table("book_issues bi").
+						Select(`
+							bi.id, bi.book_id,
+							b.title AS book_title, b.author AS book_author, b.isbn AS book_isbn,
+							COALESCE(bc.name, 'General') AS category_name,
+							bi.student_id, u.name AS student_name, s.admission_no,
+							COALESCE(c.name, 'Class') AS class_name, s.roll_no,
+							bi.issue_date, bi.due_date, COALESCE(bi.return_date, '') AS return_date,
+							COALESCE(bi.duration_days, 7) AS duration_days,
+							COALESCE(bi.fine_amount, 0) AS fine_amount,
+							COALESCE(bi.fine_paid, false) AS fine_paid,
+							bi.status, COALESCE(bi.remarks, '') AS remarks
+						`).
+						Joins("JOIN books b ON b.id = bi.book_id").
+						Joins("LEFT JOIN book_categories bc ON bc.id = b.category_id").
+						Joins("JOIN students s ON s.id = bi.student_id").
+						Joins("JOIN users u ON u.id = s.user_id").
+						Joins("LEFT JOIN classes c ON c.id = s.class_id").
+						Where("bi.deleted_at IS NULL")
+
+					if role == "STUDENT" {
+						q = q.Where("s.user_id = ?", userID)
+					}
+
+					if statusFilter == "ISSUED" {
+						q = q.Where("bi.status = 'ISSUED'")
+					} else if statusFilter == "RETURNED" {
+						q = q.Where("bi.status = 'RETURNED'")
+					}
+
+					if search != "" {
+						pat := "%" + search + "%"
+						q = q.Where("(b.title ILIKE ? OR u.name ILIKE ? OR s.admission_no ILIKE ? OR bc.name ILIKE ?)", pat, pat, pat, pat)
+					}
+
+					if err := q.Order("CASE WHEN bi.status = 'ISSUED' THEN 0 ELSE 1 END, bi.id DESC").Scan(&list).Error; err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					today := time.Now().Format("2006-01-02")
+					todayTime, _ := time.Parse("2006-01-02", today)
+
+					var filtered []IssueDetail
+					for i := range list {
+						dueTime, err := time.Parse("2006-01-02", list[i].DueDate)
+						refTime := todayTime
+						if list[i].Status == "RETURNED" && list[i].ReturnDate != "" {
+							if rt, err2 := time.Parse("2006-01-02", list[i].ReturnDate); err2 == nil {
+								refTime = rt
+							}
+						}
+
+						if err == nil && refTime.After(dueTime) {
+							daysLate := int(refTime.Sub(dueTime).Hours() / 24)
+							list[i].OverdueDays = daysLate
+							list[i].CalculatedDue = float64(daysLate * 10)
+						}
+
+						if list[i].Status == "RETURNED" && list[i].FineAmount > 0 {
+							list[i].CalculatedDue = list[i].FineAmount
+						}
+
+						if statusFilter == "OVERDUE" {
+							if list[i].Status == "ISSUED" && list[i].OverdueDays > 0 {
+								filtered = append(filtered, list[i])
+							}
+						} else {
+							filtered = append(filtered, list[i])
+						}
+					}
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": filtered})
+				})
+
+				library.POST("/issues", func(c *gin.Context) {
+					var req struct {
+						BookID       uint   `json:"book_id" binding:"required"`
+						StudentID    uint   `json:"student_id"`
+						DurationDays int    `json:"duration_days"`
+						IssueDate    string `json:"issue_date"`
+						Remarks      string `json:"remarks"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					role := c.GetString("role")
+					userID := c.GetUint("userID")
+
+					studentID := req.StudentID
+					if role == "STUDENT" {
+						database.DB.Table("students").Select("id").Where("user_id = ? AND deleted_at IS NULL", userID).Scan(&studentID)
+					}
+
+					if studentID == 0 {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Please select a valid student!"})
+						return
+					}
+
+					var activeCount int64
+					database.DB.Table("book_issues").Where("student_id = ? AND status = 'ISSUED' AND deleted_at IS NULL", studentID).Count(&activeCount)
+					if activeCount >= 5 {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Student already has 5 active issued books. Please return one first."})
+						return
+					}
+
+					var available int
+					if err := database.DB.Table("books").Select("available").Where("id = ? AND deleted_at IS NULL", req.BookID).Scan(&available).Error; err != nil || available <= 0 {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Sorry, this book is currently out of stock!"})
+						return
+					}
+
+					dur := req.DurationDays
+					if dur <= 0 {
+						dur = 7
+					}
+
+					issueDate := req.IssueDate
+					if issueDate == "" {
+						issueDate = time.Now().Format("2006-01-02")
+					}
+					tIssue, err := time.Parse("2006-01-02", issueDate)
+					if err != nil {
+						tIssue = time.Now()
+						issueDate = tIssue.Format("2006-01-02")
+					}
+					dueDate := tIssue.AddDate(0, 0, dur).Format("2006-01-02")
+
+					tx := database.DB.Begin()
+					if err := tx.Exec(`
+						INSERT INTO book_issues (book_id, student_id, issue_date, due_date, duration_days, fine_amount, fine_paid, status, issued_by, remarks, created_at, updated_at)
+						VALUES (?, ?, ?, ?, ?, 0, false, 'ISSUED', ?, ?, NOW(), NOW())
+					`, req.BookID, studentID, issueDate, dueDate, dur, userID, req.Remarks).Error; err != nil {
+						tx.Rollback()
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					tx.Exec("UPDATE books SET available = available - 1, updated_at = NOW() WHERE id = ?", req.BookID)
+					tx.Commit()
+
+					c.JSON(http.StatusCreated, gin.H{
+						"status":  "success",
+						"message": fmt.Sprintf("Book issued for %d days! Return deadline: %s", dur, dueDate),
+					})
+				})
+
+				library.PUT("/issues/:issue_id/return", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian), func(c *gin.Context) {
+					issueID := c.Param("issue_id")
+					var req struct {
+						ReturnDate string  `json:"return_date"`
+						FineAmount float64 `json:"fine_amount"`
+						FinePaid   bool    `json:"fine_paid"`
+						Remarks    string  `json:"remarks"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					var bookID uint
+					var status string
+					if err := database.DB.Table("book_issues").Select("book_id").Where("id = ?", issueID).Scan(&bookID).Error; err != nil || bookID == 0 {
+						c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "Issue record not found"})
+						return
+					}
+					database.DB.Table("book_issues").Select("status").Where("id = ?", issueID).Scan(&status)
+					if status == "RETURNED" {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Book already returned"})
+						return
+					}
+
+					retDate := req.ReturnDate
+					if retDate == "" {
+						retDate = time.Now().Format("2006-01-02")
+					}
+
+					tx := database.DB.Begin()
+					tx.Exec(`
+						UPDATE book_issues
+						SET status = 'RETURNED', return_date = ?, fine_amount = ?, fine_paid = ?, remarks = COALESCE(NULLIF(?, ''), remarks), updated_at = NOW()
+						WHERE id = ?
+					`, retDate, req.FineAmount, req.FinePaid, req.Remarks, issueID)
+
+					tx.Exec("UPDATE books SET available = LEAST(quantity, available + 1), updated_at = NOW() WHERE id = ?", bookID)
+					tx.Commit()
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Book returned & stock updated successfully!"})
+				})
+
+				library.PUT("/issues/:issue_id/pay-fine", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleLibrarian, models.RoleAccountant), func(c *gin.Context) {
+					issueID := c.Param("issue_id")
+					database.DB.Exec("UPDATE book_issues SET fine_paid = true, updated_at = NOW() WHERE id = ?", issueID)
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Library fine marked as PAID!"})
+				})
+
+				library.GET("/student-summary", func(c *gin.Context) {
+					type StudentLibStat struct {
+						StudentID     uint    `json:"student_id"`
+						StudentName   string  `json:"student_name"`
+						AdmissionNo   string  `json:"admission_no"`
+						ClassName     string  `json:"class_name"`
+						RollNo        string  `json:"roll_no"`
+						ActiveBooks   int     `json:"active_books"`
+						ReturnedBooks int     `json:"returned_books"`
+						TotalBorrowed int     `json:"total_borrowed"`
+						TotalFine     float64 `json:"total_fine"`
+						UnpaidFine    float64 `json:"unpaid_fine"`
+						Categories    string  `json:"categories"`
+					}
+
+					var stats []StudentLibStat
+					database.DB.Table("book_issues bi").
+						Select(`
+							s.id AS student_id,
+							u.name AS student_name,
+							s.admission_no,
+							COALESCE(c.name, 'Class') AS class_name,
+							s.roll_no,
+							COUNT(*) FILTER (WHERE bi.status = 'ISSUED') AS active_books,
+							COUNT(*) FILTER (WHERE bi.status = 'RETURNED') AS returned_books,
+							COUNT(*) AS total_borrowed,
+							COALESCE(SUM(bi.fine_amount), 0) AS total_fine,
+							COALESCE(SUM(CASE WHEN bi.fine_paid = false THEN bi.fine_amount ELSE 0 END), 0) AS unpaid_fine,
+							STRING_AGG(DISTINCT COALESCE(bc.name, 'General'), ', ') AS categories
+						`).
+						Joins("JOIN students s ON s.id = bi.student_id").
+						Joins("JOIN users u ON u.id = s.user_id").
+						Joins("LEFT JOIN classes c ON c.id = s.class_id").
+						Joins("JOIN books b ON b.id = bi.book_id").
+						Joins("LEFT JOIN book_categories bc ON bc.id = b.category_id").
+						Where("bi.deleted_at IS NULL").
+						Group("s.id, u.name, s.admission_no, c.name, s.roll_no").
+						Order("active_books DESC, total_borrowed DESC").
+						Scan(&stats)
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": stats})
+				})
 			}
 		}
 	}
