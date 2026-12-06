@@ -1,10 +1,23 @@
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import axiosClient from "../api/axiosClient";
 
+const MONTHS = [
+  { value: 1, label: "January" },
+  { value: 2, label: "February" },
+  { value: 3, label: "March" },
+  { value: 4, label: "April" },
+  { value: 5, label: "May" },
+  { value: 6, label: "June" },
+  { value: 7, label: "July" },
+  { value: 8, label: "August" },
+  { value: 9, label: "September" },
+  { value: 10, label: "October" },
+  { value: 11, label: "November" },
+  { value: 12, label: "December" },
+];
+
 export default function Students() {
-  // =========================
-  // Main States
-  // =========================
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
@@ -15,15 +28,9 @@ export default function Students() {
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedSection, setSelectedSection] = useState("");
 
-  // Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
-
-  // Edit State
   const [editingStudent, setEditingStudent] = useState(null);
 
-  // =========================
-  // Form State
-  // =========================
   const [formData, setFormData] = useState({
     name: "",
     password: "",
@@ -32,19 +39,16 @@ export default function Students() {
     class_id: "",
     section_id: "",
     academic_year_id: 1,
+    admission_month: new Date().getMonth() + 1,
     guardian_name: "",
     guardian_phone: "",
     address: "",
   });
 
-  // =========================
-  // Initial Data Fetch
-  // =========================
   useEffect(() => {
     fetchClasses();
   }, []);
 
-  // সার্চ টাইপ করার ৩০০ms পর রিকোয়েস্ট পাঠাবে (Debounce) যাতে সার্চ রেজাল্ট ওভারল্যাপ না হয়
   useEffect(() => {
     const delayDebounce = setTimeout(() => {
       fetchStudents();
@@ -53,9 +57,6 @@ export default function Students() {
     return () => clearTimeout(delayDebounce);
   }, [selectedClass, selectedSection, search]);
 
-  // =========================
-  // Fetch Classes
-  // =========================
   const fetchClasses = async () => {
     try {
       const res = await axiosClient.get("/academic/classes");
@@ -67,9 +68,6 @@ export default function Students() {
     }
   };
 
-  // =========================
-  // Handle Filter Class Change (Table Top Bar)
-  // =========================
   const handleFilterClassChange = async (classId) => {
     setSelectedClass(classId);
     setSelectedSection("");
@@ -87,12 +85,8 @@ export default function Students() {
     }
   };
 
-  // =========================
-  // Fetch Students
-  // =========================
   const fetchStudents = async () => {
     setLoading(true);
-
     try {
       const encodedSearch = encodeURIComponent(search.trim());
       const res = await axiosClient.get(
@@ -112,9 +106,6 @@ export default function Students() {
     }
   };
 
-  // =========================
-  // Handle Modal Class Change
-  // =========================
   const handleClassChange = async (classId) => {
     setFormData((prev) => ({
       ...prev,
@@ -123,13 +114,10 @@ export default function Students() {
     }));
 
     setSections([]);
-
     if (!classId) return;
 
     try {
-      const res = await axiosClient.get(
-        `/academic/sections?class_id=${classId}`
-      );
+      const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
       const data = res.data?.data || res.data || [];
       setSections(Array.isArray(data) ? data : []);
     } catch (err) {
@@ -138,12 +126,8 @@ export default function Students() {
     }
   };
 
-  // =========================
-  // Open Add Student Modal
-  // =========================
   const handleAddStudent = () => {
     setEditingStudent(null);
-
     setFormData({
       name: "",
       password: "",
@@ -152,21 +136,17 @@ export default function Students() {
       class_id: "",
       section_id: "",
       academic_year_id: 1,
+      admission_month: new Date().getMonth() + 1,
       guardian_name: "",
       guardian_phone: "",
       address: "",
     });
-
     setSections([]);
     setIsModalOpen(true);
   };
 
-  // =========================
-  // Open Edit Student Modal
-  // =========================
   const handleEditClick = async (student) => {
     setEditingStudent(student);
-
     const classId = student.class_id || "";
 
     setFormData({
@@ -177,17 +157,15 @@ export default function Students() {
       class_id: classId,
       section_id: student.section_id || "",
       academic_year_id: student.academic_year_id || 1,
+      admission_month: 1,
       guardian_name: student.guardian_name || "",
       guardian_phone: student.guardian_phone || "",
       address: student.address || "",
     });
 
-    // Load sections for selected class
     if (classId) {
       try {
-        const res = await axiosClient.get(
-          `/academic/sections?class_id=${classId}`
-        );
+        const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
         const data = res.data?.data || res.data || [];
         setSections(Array.isArray(data) ? data : []);
       } catch (err) {
@@ -201,9 +179,6 @@ export default function Students() {
     setIsModalOpen(true);
   };
 
-  // =========================
-  // Create / Update Student
-  // =========================
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -219,38 +194,27 @@ export default function Students() {
         class_id: Number(formData.class_id),
         section_id: Number(formData.section_id),
         academic_year_id: Number(formData.academic_year_id),
+        admission_month: Number(formData.admission_month),
       };
 
-      // =========================
-      // UPDATE
-      // =========================
       if (editingStudent) {
         if (!payload.password) {
           delete payload.password;
         }
-
-        await axiosClient.put(
-          `/students/${editingStudent.id}`,
-          payload
-        );
-
+        await axiosClient.put(`/students/${editingStudent.id}`, payload);
         alert("Student updated successfully!");
-      }
-
-      // =========================
-      // CREATE
-      // =========================
-      else {
-        await axiosClient.post("/students", payload);
-
-        alert("Student created successfully!");
+      } else {
+        const res = await axiosClient.post("/students", payload);
+        alert(
+          res.data?.message ||
+            "Student admitted & prorated fee invoices generated successfully!"
+        );
       }
 
       handleCloseModal();
       fetchStudents();
     } catch (err) {
       console.error("Student action failed:", err);
-
       alert(
         err.response?.data?.message ||
           "Failed to save student. Please try again."
@@ -258,26 +222,17 @@ export default function Students() {
     }
   };
 
-  // =========================
-  // Delete Student
-  // =========================
   const handleDelete = async (id) => {
-    if (
-      !window.confirm(
-        "Are you sure you want to delete this student?"
-      )
-    ) {
+    if (!window.confirm("Are you sure you want to delete this student?")) {
       return;
     }
 
     try {
       await axiosClient.delete(`/students/${id}`);
-
       alert("Student deleted successfully!");
       fetchStudents();
     } catch (err) {
       console.error("Failed to delete student:", err);
-
       alert(
         "Failed to delete student: " +
           (err.response?.data?.message || err.message)
@@ -285,14 +240,10 @@ export default function Students() {
     }
   };
 
-  // =========================
-  // Close Modal
-  // =========================
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setEditingStudent(null);
     setSections([]);
-
     setFormData({
       name: "",
       password: "",
@@ -301,15 +252,24 @@ export default function Students() {
       class_id: "",
       section_id: "",
       academic_year_id: 1,
+      admission_month: new Date().getMonth() + 1,
       guardian_name: "",
       guardian_phone: "",
       address: "",
     });
   };
 
-  // =========================
-  // JSX
-  // =========================
+  // Prorated Fee Preview Calculator for New Admission
+  const admM = Number(formData.admission_month || 1);
+  const tuitionMonthsCount = 13 - admM;
+  const upcomingExams = [
+    ...(admM <= 4 ? ["April (1st Term)"] : []),
+    ...(admM <= 8 ? ["August (Mid-Term)"] : []),
+    ...(admM <= 12 ? ["December (Final)"] : []),
+  ];
+  const estimatedTotalFee =
+    5000 + 800 + tuitionMonthsCount * 1500 + upcomingExams.length * 1000;
+
   return (
     <div className="p-8 bg-slate-50 min-h-screen">
       {/* Header */}
@@ -444,6 +404,13 @@ export default function Students() {
                     </td>
 
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
+                      <Link
+                        to={`/certificates?student_id=${student.id}`}
+                        className="inline-block text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded transition font-semibold"
+                      >
+                        Docs / PDF
+                      </Link>
+
                       <button
                         onClick={() => handleEditClick(student)}
                         className="text-indigo-600 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded transition"
@@ -596,6 +563,57 @@ export default function Students() {
                 </select>
               </div>
 
+              {/* Admission Month (Only for New Student Admission) */}
+              {!editingStudent && (
+                <div className="col-span-2 bg-blue-50/70 border border-blue-200 rounded-xl p-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                    <div>
+                      <label className="text-xs font-bold text-blue-900">
+                        Admission / Joining Month (2026) *
+                      </label>
+                      <select
+                        value={formData.admission_month}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            admission_month: Number(e.target.value),
+                          })
+                        }
+                        className="w-full border border-blue-300 bg-white p-2 rounded-lg mt-1 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {MONTHS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label} 2026
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="text-xs text-slate-700 space-y-1">
+                      <div className="font-bold text-blue-900">
+                        Auto-Generated Fee Summary:
+                      </div>
+                      <div>• Admission (৳5,000) + Lab (৳800)</div>
+                      <div>
+                        • Tuition ({MONTHS[admM - 1]?.label}–Dec):{" "}
+                        <strong>{tuitionMonthsCount} mo × ৳1,500</strong>
+                      </div>
+                      <div>
+                        • Exams:{" "}
+                        <strong>
+                          {upcomingExams.length > 0
+                            ? upcomingExams.join(", ")
+                            : "None"}
+                        </strong>
+                      </div>
+                      <div className="text-emerald-700 font-extrabold pt-0.5">
+                        Total Initial Dues: ৳ {estimatedTotalFee.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Guardian Name */}
               <div>
                 <label className="text-xs font-semibold text-slate-600">
@@ -655,7 +673,7 @@ export default function Students() {
                   type="submit"
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition"
                 >
-                  {editingStudent ? "Update Student" : "Save Student"}
+                  {editingStudent ? "Update Student" : "Admit & Generate Fees"}
                 </button>
               </div>
             </form>

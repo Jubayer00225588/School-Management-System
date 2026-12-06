@@ -13,16 +13,15 @@ import Assignments from './pages/Assignments';
 import Fees from './pages/Fees';
 import Library from './pages/Library';
 import Notices from './pages/Notices';
+import Certificates from './pages/Certificates';
 
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Route */}
           <Route path="/login" element={<Login />} />
 
-          {/* Protected Routes */}
           <Route
             path="/dashboard"
             element={
@@ -31,7 +30,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/students"
             element={
@@ -40,7 +38,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/teachers"
             element={
@@ -49,7 +46,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/attendance"
             element={
@@ -58,7 +54,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/exams"
             element={
@@ -67,7 +62,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/exams-results"
             element={
@@ -76,7 +70,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/assignments"
             element={
@@ -85,7 +78,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/fees"
             element={
@@ -94,7 +86,14 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
+          <Route
+            path="/certificates"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
+                <Certificates />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/notices"
             element={
@@ -103,7 +102,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
             path="/library"
             element={
@@ -113,7 +111,6 @@ export default function App() {
             }
           />
 
-          {/* Fallback */}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </BrowserRouter>

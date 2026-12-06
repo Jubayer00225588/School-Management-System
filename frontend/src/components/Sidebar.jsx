@@ -8,7 +8,8 @@ import {
   FileSpreadsheet,
   BookOpen,
   DollarSign,
-  Bell as BellIcon, // ✅ এখানে Bell as BellIcon করে দেওয়া হয়েছে
+  Award,
+  Bell as BellIcon,
   Library as LibraryIcon,
   LogOut,
 } from "lucide-react";
@@ -61,6 +62,12 @@ export default function Sidebar() {
       path: "/fees",
       icon: DollarSign,
       roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTANT", "STUDENT", "PARENT"],
+    },
+    {
+      name: "Certificates & Docs",
+      path: "/certificates",
+      icon: Award,
+      roles: ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"],
     },
     {
       name: "Notices",

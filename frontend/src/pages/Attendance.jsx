@@ -1,20 +1,37 @@
 import React, { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
+import { BarChart3, Calendar, Users, CheckCircle2, XCircle, TrendingUp } from 'lucide-react';
+
+const MONTH_NAMES = {
+  '01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr',
+  '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug',
+  '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec',
+};
 
 export default function Attendance() {
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
   const [selectedClass, setSelectedClass] = useState('');
   const [selectedSection, setSelectedSection] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState('2026-11-15');
   const [students, setStudents] = useState([]);
   const [attendanceData, setAttendanceData] = useState({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // Graphical Analytics State
+  const [monthlyStats, setMonthlyStats] = useState([]);
+  const [classStats, setClassStats] = useState([]);
+  const [analyticsClass, setAnalyticsClass] = useState('');
+  const [hoveredMonth, setHoveredMonth] = useState(null);
+
   useEffect(() => {
     fetchClasses();
   }, []);
+
+  useEffect(() => {
+    fetchAnalytics(analyticsClass);
+  }, [analyticsClass]);
 
   const fetchClasses = async () => {
     try {
@@ -25,8 +42,22 @@ export default function Attendance() {
     }
   };
 
+  const fetchAnalytics = async (clsId = '') => {
+    try {
+      const url = clsId
+        ? `/attendance/analytics?class_id=${clsId}`
+        : '/attendance/analytics';
+      const res = await axiosClient.get(url);
+      setMonthlyStats(res.data?.data?.monthly || []);
+      setClassStats(res.data?.data?.class_stats || []);
+    } catch (err) {
+      console.error('Failed to fetch attendance analytics:', err);
+    }
+  };
+
   const handleClassChange = async (classId) => {
     setSelectedClass(classId);
+    setAnalyticsClass(classId);
     setSelectedSection('');
     setSections([]);
     setStudents([]);
@@ -48,7 +79,6 @@ export default function Attendance() {
 
     setLoading(true);
     try {
-      // ১. ক্লাস অনুযায়ী শিক্ষার্থী তালিকা আনা
       let studentUrl = `/students?class_id=${selectedClass}`;
       if (selectedSection) {
         studentUrl += `&section_id=${selectedSection}`;
@@ -61,7 +91,6 @@ export default function Attendance() {
 
       setStudents(studentList);
 
-      // ২. নির্দিষ্ট তারিখের সেভ হওয়া অ্যাটেনডেন্স আনা
       let attUrl = `/attendance?class_id=${selectedClass}&date=${date}`;
       if (selectedSection) {
         attUrl += `&section_id=${selectedSection}`;
@@ -72,20 +101,12 @@ export default function Attendance() {
         ? resAtt.data.data
         : resAtt.data || [];
 
-      console.log("Loaded existing attendance for", date, existingRecords);
-
-      // ৩. ডাটা ম্যাপ করা (Number কাস্টিং ও ডেট ট্রিম নিশ্চিত করা)
       const initialMap = {};
       studentList.forEach((s) => {
         const found = existingRecords.find(
           (r) => Number(r.student_id) === Number(s.id)
         );
-
-        if (found && found.status) {
-          initialMap[s.id] = found.status; // ডাটাবেজে যা ছিল (PRESENT/ABSENT/LATE)
-        } else {
-          initialMap[s.id] = 'PRESENT'; // কোনো রেকর্ড না থাকলে ডিফল্ট
-        }
+        initialMap[s.id] = found && found.status ? found.status : 'PRESENT';
       });
 
       setAttendanceData(initialMap);
@@ -96,6 +117,7 @@ export default function Attendance() {
       setLoading(false);
     }
   };
+
   const handleStatusChange = (studentId, status) => {
     setAttendanceData((prev) => ({
       ...prev,
@@ -110,7 +132,10 @@ export default function Attendance() {
     const records = Object.keys(attendanceData).map((studentId) => ({
       student_id: Number(studentId),
       class_id: Number(selectedClass),
-      section_id: Number(selectedSection) || Number(students.find(s => s.id === Number(studentId))?.section_id),
+      section_id:
+        Number(selectedSection) ||
+        Number(students.find((s) => s.id === Number(studentId))?.section_id) ||
+        1,
       status: attendanceData[studentId],
       date: date,
     }));
@@ -118,6 +143,7 @@ export default function Attendance() {
     try {
       await axiosClient.post('/attendance', { records });
       alert('Attendance saved successfully!');
+      fetchAnalytics(analyticsClass);
     } catch (err) {
       console.error(err);
       alert(err.response?.data?.message || 'Failed to submit attendance');
@@ -126,15 +152,250 @@ export default function Attendance() {
     }
   };
 
+  // Summary Totals
+  const totalOpenDays = monthlyStats.reduce((sum, m) => sum + Number(m.open_days || 0), 0);
+  const totalPresent = monthlyStats.reduce((sum, m) => sum + Number(m.present_count || 0), 0);
+  const totalAbsent = monthlyStats.reduce((sum, m) => sum + Number(m.absent_count || 0), 0);
+  const overallPct =
+    totalPresent + totalAbsent > 0
+      ? ((totalPresent * 100) / (totalPresent + totalAbsent)).toFixed(1)
+      : '0.0';
+
   return (
     <div className="p-8 bg-slate-50 min-h-screen">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-slate-800">Student Attendance Sheet</h1>
-        <p className="text-sm text-slate-500">Record daily attendance by class and section</p>
+      {/* Header */}
+      <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2.5">
+            <BarChart3 className="text-blue-600" size={24} />
+            Student Attendance & Annual Graphical Analytics (2026)
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Holiday-adjusted working day records, monthly attendance trend & class-wise comparison
+          </p>
+        </div>
+
+        {/* Analytics Class Filter */}
+        <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-xs">
+          <span className="text-xs font-bold text-slate-500">Chart Scope:</span>
+          <select
+            value={analyticsClass}
+            onChange={(e) => setAnalyticsClass(e.target.value)}
+            className="text-xs font-bold text-blue-700 bg-transparent focus:outline-none"
+          >
+            <option value="">All Classes (School-Wide)</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+          <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
+            <Calendar size={22} />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase">School Open Days</div>
+            <div className="text-2xl font-extrabold text-slate-800">{totalOpenDays} Days</div>
+            <div className="text-[11px] text-slate-400">Excludes Fri/Sat & Holidays</div>
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+          <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600">
+            <TrendingUp size={22} />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase">Avg Attendance Rate</div>
+            <div className="text-2xl font-extrabold text-emerald-600">{overallPct}%</div>
+            <div className="text-[11px] text-slate-400">Jan – Dec 2026 Average</div>
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+          <div className="p-3 rounded-xl bg-indigo-50 text-indigo-600">
+            <CheckCircle2 size={22} />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase">Total Present Marks</div>
+            <div className="text-2xl font-extrabold text-slate-800">
+              {totalPresent.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-emerald-600 font-semibold">Verified Student Days</div>
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
+          <div className="p-3 rounded-xl bg-rose-50 text-rose-600">
+            <XCircle size={22} />
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-slate-400 uppercase">Total Absent Marks</div>
+            <div className="text-2xl font-extrabold text-rose-600">
+              {totalAbsent.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-slate-400">Medical & Leave Absences</div>
+          </div>
+        </div>
+      </div>
+
+      {/* GRAPHICAL CHARTS GRID */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+        {/* 1. Monthly Attendance Rate & Present/Absent Bar Chart (Jan - Dec) */}
+        <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex flex-wrap justify-between items-center gap-2 mb-5">
+            <div>
+              <h2 className="text-base font-bold text-slate-800">
+                Monthly Attendance Overview (January – December 2026)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Hover over any month bar to inspect open days, present count & attendance %
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs font-semibold">
+              <span className="flex items-center gap-1.5 text-emerald-700">
+                <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block"></span> Present %
+              </span>
+              <span className="flex items-center gap-1.5 text-rose-600">
+                <span className="w-3 h-3 rounded-xs bg-rose-400 inline-block"></span> Absent %
+              </span>
+            </div>
+          </div>
+
+          {monthlyStats.length === 0 ? (
+            <div className="h-56 flex items-center justify-center text-slate-400 text-sm">
+              No attendance chart data available.
+            </div>
+          ) : (
+            <div className="relative">
+              {/* Hover Tooltip Banner */}
+              <div className="h-8 mb-3 flex items-center justify-between bg-slate-50 px-3.5 rounded-lg border border-slate-100 text-xs">
+                {hoveredMonth ? (
+                  <>
+                    <span className="font-bold text-slate-800">
+                      {MONTH_NAMES[hoveredMonth.month.slice(5, 7)]} 2026 ({hoveredMonth.open_days} Open Days)
+                    </span>
+                    <span className="space-x-4">
+                      <span className="text-emerald-700 font-bold">
+                        Present: {hoveredMonth.present_count.toLocaleString()}
+                      </span>
+                      <span className="text-rose-600 font-bold">
+                        Absent: {hoveredMonth.absent_count.toLocaleString()}
+                      </span>
+                      <span className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-extrabold">
+                        {hoveredMonth.percentage}%
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-400">
+                    Tip: Hover on a month column below to view exact monthly breakdown
+                  </span>
+                )}
+              </div>
+
+              {/* 12-Month Vertical Stacked Percentage Bars */}
+              <div className="grid grid-cols-12 gap-2 items-end h-52 pt-4 pb-2 px-2 border-b border-slate-200">
+                {monthlyStats.map((m) => {
+                  const pct = Number(m.percentage || 0);
+                  const absPct = Math.max(0, 100 - pct);
+                  const mShort = MONTH_NAMES[m.month.slice(5, 7)] || m.month;
+
+                  return (
+                    <div
+                      key={m.month}
+                      onMouseEnter={() => setHoveredMonth(m)}
+                      onMouseLeave={() => setHoveredMonth(null)}
+                      className="flex flex-col items-center h-full justify-end group cursor-pointer"
+                    >
+                      <span className="text-[10px] font-bold text-slate-700 mb-1 group-hover:text-blue-600">
+                        {pct}%
+                      </span>
+                      <div className="w-full max-w-[34px] h-40 rounded-t-lg overflow-hidden flex flex-col justify-end bg-slate-100 shadow-2xs group-hover:ring-2 group-hover:ring-blue-400 transition">
+                        <div
+                          style={{ height: `${absPct}%` }}
+                          className="bg-rose-400/90 w-full transition-all duration-300"
+                        />
+                        <div
+                          style={{ height: `${pct}%` }}
+                          className="bg-gradient-to-t from-emerald-600 to-emerald-400 w-full transition-all duration-300"
+                        />
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-600 mt-2">
+                        {mShort}
+                      </span>
+                      <span className="text-[9px] text-slate-400">{m.open_days}d</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 2. Class-wise Attendance Comparison Chart */}
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
+          <div>
+            <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
+              <Users size={18} className="text-indigo-600" />
+              Class-Wise Attendance Rate
+            </h2>
+            <p className="text-xs text-slate-400 mb-5">
+              Annual average presence across all classes
+            </p>
+
+            <div className="space-y-4">
+              {classStats.map((cls) => {
+                const pct = Number(cls.percentage || 0);
+                return (
+                  <div
+                    key={cls.class_id}
+                    onClick={() => setAnalyticsClass(String(cls.class_id))}
+                    className="cursor-pointer group"
+                  >
+                    <div className="flex justify-between text-xs font-bold mb-1">
+                      <span className="text-slate-700 group-hover:text-blue-600">
+                        {cls.class_name}
+                      </span>
+                      <span className="text-emerald-700">{pct}%</span>
+                    </div>
+                    <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className="bg-gradient-to-r from-blue-600 to-indigo-500 h-full rounded-full transition-all duration-500"
+                      />
+                    </div>
+                    <div className="flex justify-between text-[10px] text-slate-400 mt-1">
+                      <span>Present: {Number(cls.present_count).toLocaleString()}</span>
+                      <span>Absent: {Number(cls.absent_count).toLocaleString()}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-5 pt-3 border-t border-slate-100 text-[11px] text-slate-400">
+            Click any class bar above to filter the monthly trend chart on the left.
+          </div>
+        </div>
+      </div>
+
+      {/* DAILY ATTENDANCE SHEET SECTION */}
+      <div className="mb-3">
+        <h2 className="text-lg font-bold text-slate-800">Daily Attendance Register</h2>
+        <p className="text-xs text-slate-500">
+          Select any school working date (e.g., 2026-11-15), Class & Section to inspect or update daily attendance
+        </p>
       </div>
 
       {/* Filter Controls */}
-      <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div className="bg-white p-5 rounded-xl shadow-xs border border-slate-200 grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <div>
           <label className="text-xs font-semibold text-slate-600">Date</label>
           <input
@@ -185,7 +446,7 @@ export default function Attendance() {
 
       {/* Attendance Table */}
       {students.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-sm">
@@ -245,7 +506,7 @@ export default function Attendance() {
 
       {!loading && students.length === 0 && selectedClass && (
         <div className="p-8 text-center bg-white rounded-xl border border-slate-200 text-slate-400">
-          No students found in this class. Please select another class or add students first.
+          Click "Load Sheet" to view attendance records for the selected date and class.
         </div>
       )}
     </div>
