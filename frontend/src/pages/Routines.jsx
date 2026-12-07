@@ -36,8 +36,10 @@ const SUBJECT_STYLES = {
 export default function Routines() {
   const { user } = useAuth();
   const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(user?.role);
+  const isStudent = user?.role === "STUDENT";
+  const isTeacher = user?.role === "TEACHER";
 
-  const [viewMode, setViewMode] = useState("class"); // class | teacher | workload
+  const [viewMode, setViewMode] = useState(user?.role === "TEACHER" ? "teacher" : "class");
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
   const [teachers, setTeachers] = useState([]);
@@ -77,6 +79,31 @@ export default function Routines() {
 
   const initData = async () => {
     try {
+      if (isStudent) {
+        const meRes = await axiosClient.get("/portal/me");
+        const st = meRes.data?.data?.student;
+        const clsRes = await axiosClient.get("/academic/classes");
+        setClasses(clsRes.data?.data || []);
+        if (st?.class_id && st?.section_id) {
+          setSelectedClass(String(st.class_id));
+          const secRes = await axiosClient.get(`/academic/sections?class_id=${st.class_id}`);
+          setSections(secRes.data?.data || []);
+          setSelectedSection(String(st.section_id));
+          fetchClassRoutine(String(st.class_id), String(st.section_id));
+        }
+        return;
+      }
+      if (isTeacher) {
+        const meRes = await axiosClient.get("/portal/me");
+        const tch = meRes.data?.data?.teacher;
+        const tchRes = await axiosClient.get("/teachers");
+        setTeachers((tchRes.data?.data || []).filter((t) => (t.status || "ACTIVE") === "ACTIVE"));
+        if (tch?.id) {
+          setSelectedTeacher(String(tch.id));
+          fetchTeacherRoutine(String(tch.id));
+        }
+        return;
+      }
       const [clsRes, tchRes, subRes, wlRes] = await Promise.all([
         axiosClient.get("/academic/classes"),
         axiosClient.get("/teachers"),
@@ -231,6 +258,7 @@ export default function Routines() {
       </div>
 
       {/* Mode Switch Tabs */}
+      {isAdmin && (
       <div className="flex flex-wrap gap-2.5 mb-6 print:hidden">
         <button
           onClick={() => setViewMode("class")}
@@ -266,10 +294,12 @@ export default function Routines() {
         </button>
       </div>
 
+      )}
+
       {/* =========================================================
           FILTER BAR FOR CLASS ROUTINE OR TEACHER SCHEDULE
          ========================================================= */}
-      {viewMode === "class" && (
+      {isAdmin && viewMode === "class" && (
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4 mb-6 print:hidden">
           <div className="flex flex-wrap items-center gap-3">
             <div>
@@ -315,7 +345,7 @@ export default function Routines() {
         </div>
       )}
 
-      {viewMode === "teacher" && (
+      {isAdmin && viewMode === "teacher" && (
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4 mb-6 print:hidden">
           <div className="flex-1 min-w-[260px]">
             <label className="text-[11px] font-bold text-slate-500 uppercase block mb-1">

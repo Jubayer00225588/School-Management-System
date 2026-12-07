@@ -386,9 +386,9 @@ export default function Library() {
 
         {!isStudent && (
           <button
-            onClick={() => setActiveTab("students")}
+            onClick={() => canManage && setActiveTab("students")}
             className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-1.5 ${
-              activeTab === "students"
+              canManage && activeTab === "students"
                 ? "bg-[#0F2A5E] text-white shadow-xs"
                 : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
             }`}
@@ -680,7 +680,7 @@ export default function Library() {
       {/* =========================================================
           TAB 3: STUDENT-WISE BORROWING & FINE SUMMARY
          ========================================================= */}
-      {activeTab === "students" && !isStudent && (
+      {canManage && activeTab === "students" && !isStudent && (
         <div className="bg-white rounded-xl shadow-2xs border border-slate-200 overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>

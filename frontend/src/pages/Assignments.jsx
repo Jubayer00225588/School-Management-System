@@ -16,12 +16,16 @@ import {
 export default function Assignments() {
   const { user } = useAuth();
   const isStudent = user?.role === "STUDENT";
+  const isTeacher = user?.role === "TEACHER";
+  const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(user?.role);
   const canManage = ["SUPER_ADMIN", "ADMIN", "TEACHER"].includes(user?.role);
 
   const [assignments, setAssignments] = useState([]);
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
+  const [subjects, setSubjects] = useState([]);
   const [teachers, setTeachers] = useState([]);
+  const [teacherScopes, setTeacherScopes] = useState([]);
   const [loading, setLoading] = useState(false);
 
   // Create Assignment Modal
@@ -52,7 +56,19 @@ export default function Assignments() {
 
   useEffect(() => {
     fetchAssignments();
-    if (canManage) {
+    if (isTeacher) {
+      axiosClient.get("/portal/teacher-scope").then((res) => {
+        const scopes = res.data?.data || [];
+        setTeacherScopes(scopes);
+        const uniqueClasses = [];
+        scopes.forEach((s) => {
+          if (!uniqueClasses.some((c) => c.id === s.class_id)) {
+            uniqueClasses.push({ id: s.class_id, name: s.class_name });
+          }
+        });
+        setClasses(uniqueClasses);
+      });
+    } else if (isAdmin) {
       fetchClasses();
       fetchTeachers();
     }
@@ -159,6 +175,12 @@ export default function Assignments() {
   // Update individual student's status (SUBMITTED / UNSUBMITTED) or Marks/Feedback
   const handleUpdateStudentSubmission = async (studentRow, newStatus, newMarks, newFeedback) => {
     if (!selectedAssignment) return;
+    const maxAllowed = Number(selectedAssignment.max_marks) || 100;
+    const parsedMarks = Number(newMarks) || 0;
+    if (newStatus !== "UNSUBMITTED" && parsedMarks > maxAllowed) {
+      alert(`Marks cannot exceed Maximum Marks (${maxAllowed}) set for this assignment!`);
+      return;
+    }
     try {
       await axiosClient.put(
         `/assignments/${selectedAssignment.id}/students/${studentRow.student_id}`,
@@ -243,6 +265,8 @@ export default function Assignments() {
           <p className="text-sm text-slate-500 mt-1">
             {isStudent
               ? "View your class assignments, submit your work & check evaluation marks"
+              : isTeacher
+              ? "Manage assignments, student submissions & grading exclusively for your assigned courses"
               : "Publish class-wise assignments, track Submitted vs. Unsubmitted students & grade submissions"}
           </p>
         </div>
@@ -279,9 +303,16 @@ export default function Assignments() {
               >
                 <div>
                   <div className="flex justify-between items-start gap-2 mb-3">
-                    <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg text-xs font-bold">
-                      {item.class_name} — {item.section_name}
-                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg text-xs font-bold">
+                        {item.class_name} — {item.section_name}
+                      </span>
+                      {item.subject_name && (
+                        <span className="bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-bold">
+                          {item.subject_name}
+                        </span>
+                      )}
+                    </div>
 
                     {canManage && (
                       <button
@@ -438,7 +469,22 @@ export default function Assignments() {
                   <select
                     required
                     value={formData.section_id}
-                    onChange={(e) => setFormData({ ...formData, section_id: e.target.value })}
+                    onChange={(e) => {
+                      const secId = e.target.value;
+                      if (isTeacher) {
+                        const secSubs = teacherScopes.filter(
+                          (m) => String(m.class_id) === String(formData.class_id) && String(m.section_id) === String(secId)
+                        );
+                        setSubjects(secSubs.map((m) => ({ id: m.subject_id, name: m.subject_name })));
+                        setFormData({
+                          ...formData,
+                          section_id: secId,
+                          subject_id: secSubs[0] ? String(secSubs[0].subject_id) : "",
+                        });
+                      } else {
+                        setFormData({ ...formData, section_id: secId });
+                      }
+                    }}
                     className="w-full border p-2.5 rounded-xl text-sm mt-1"
                   >
                     <option value="">Select Section</option>
@@ -451,23 +497,41 @@ export default function Assignments() {
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-600">
-                  Assigned Teacher (Optional)
-                </label>
-                <select
-                  value={formData.teacher_id}
-                  onChange={(e) => setFormData({ ...formData, teacher_id: e.target.value })}
-                  className="w-full border p-2.5 rounded-xl text-sm mt-1"
-                >
-                  <option value="">Auto-Assign Logged-In / Default Teacher</option>
-                  {teachers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.user?.name} ({t.designation})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {isTeacher ? (
+                <div>
+                  <label className="text-xs font-bold text-slate-600">My Assigned Course / Subject *</label>
+                  <select
+                    required
+                    value={formData.subject_id}
+                    onChange={(e) => setFormData({ ...formData, subject_id: e.target.value })}
+                    className="w-full border p-2.5 rounded-xl text-sm mt-1 bg-blue-50 font-bold text-blue-900"
+                  >
+                    {subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="text-xs font-bold text-slate-600">
+                    Assigned Teacher (Optional)
+                  </label>
+                  <select
+                    value={formData.teacher_id}
+                    onChange={(e) => setFormData({ ...formData, teacher_id: e.target.value })}
+                    className="w-full border p-2.5 rounded-xl text-sm mt-1"
+                  >
+                    <option value="">Auto-Assign Logged-In / Default Teacher</option>
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.user?.name} ({t.designation})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-4">
                 <div>

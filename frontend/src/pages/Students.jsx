@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import axiosClient from "../api/axiosClient";
+import { useAuth } from "../context/AuthContext";
+import { UserCheck, UserMinus, Plus, Search, FileText, Edit3, Trash2 } from "lucide-react";
 
 const MONTHS = [
   { value: 1, label: "January" },
@@ -18,11 +20,15 @@ const MONTHS = [
 ];
 
 export default function Students() {
+  const { user } = useAuth();
+  const isAdmin = ["SUPER_ADMIN", "ADMIN"].includes(user?.role);
+
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
   const [sections, setSections] = useState([]);
   const [filterSections, setFilterSections] = useState([]);
 
+  const [statusTab, setStatusTab] = useState("ACTIVE"); // ACTIVE | TC
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedClass, setSelectedClass] = useState("");
@@ -30,6 +36,13 @@ export default function Students() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
+
+  // TC Modal
+  const [tcModalStudent, setTcModalStudent] = useState(null);
+  const [tcForm, setTcForm] = useState({
+    tc_date: new Date().toISOString().split("T")[0],
+    tc_reason: "Guardian Transfer / Relocation",
+  });
 
   const [formData, setFormData] = useState({
     name: "",
@@ -47,91 +60,92 @@ export default function Students() {
 
   useEffect(() => {
     fetchClasses();
+    fetchStudents();
   }, []);
-
-  useEffect(() => {
-    const delayDebounce = setTimeout(() => {
-      fetchStudents();
-    }, 300);
-
-    return () => clearTimeout(delayDebounce);
-  }, [selectedClass, selectedSection, search]);
 
   const fetchClasses = async () => {
     try {
       const res = await axiosClient.get("/academic/classes");
-      const data = res.data?.data || res.data || [];
-      setClasses(Array.isArray(data) ? data : []);
+      setClasses(res.data?.data || []);
     } catch (err) {
-      console.error("Failed to fetch classes:", err);
-      setClasses([]);
+      console.error(err);
+    }
+  };
+
+  const fetchStudents = async (cls = selectedClass, sec = selectedSection, q = search) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (cls) params.append("class_id", cls);
+      if (sec) params.append("section_id", sec);
+      if (q) params.append("search", q);
+
+      const res = await axiosClient.get(`/students?${params.toString()}`);
+      setStudents(res.data?.data || []);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleFilterClassChange = async (classId) => {
     setSelectedClass(classId);
     setSelectedSection("");
-    setFilterSections([]);
-
-    if (!classId) return;
-
-    try {
-      const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
-      const data = res.data?.data || res.data || [];
-      setFilterSections(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Failed to fetch filter sections:", err);
+    fetchStudents(classId, "", search);
+    if (!classId) {
       setFilterSections([]);
+      return;
     }
-  };
-
-  const fetchStudents = async () => {
-    setLoading(true);
-    try {
-      const encodedSearch = encodeURIComponent(search.trim());
-      const res = await axiosClient.get(
-        `/students?class_id=${selectedClass}&section_id=${selectedSection}&search=${encodedSearch}`
-      );
-
-      const studentList = Array.isArray(res.data?.data)
-        ? res.data.data
-        : res.data?.data?.items || [];
-
-      setStudents(studentList);
-    } catch (err) {
-      console.error("Failed to fetch students:", err);
-      setStudents([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleClassChange = async (classId) => {
-    setFormData((prev) => ({
-      ...prev,
-      class_id: classId ? Number(classId) : "",
-      section_id: "",
-    }));
-
-    setSections([]);
-    if (!classId) return;
-
     try {
       const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
-      const data = res.data?.data || res.data || [];
-      setSections(Array.isArray(data) ? data : []);
+      setFilterSections(res.data?.data || []);
     } catch (err) {
-      console.error("Failed to fetch sections:", err);
-      setSections([]);
+      console.error(err);
     }
   };
 
-  const handleAddStudent = () => {
+  const handleModalClassChange = async (classId) => {
+    setFormData((prev) => ({ ...prev, class_id: classId, section_id: "" }));
+    if (!classId) {
+      setSections([]);
+      return;
+    }
+    try {
+      const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
+      const secList = res.data?.data || [];
+      setSections(secList);
+      if (secList.length > 0 && !editingStudent) {
+        const defaultSec = String(secList[0].id);
+        setFormData((prev) => ({ ...prev, class_id: classId, section_id: defaultSec }));
+        fetchNextTailRoll(classId, defaultSec);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  // নতুন ভর্তির ক্ষেত্রে মাঝখানের TC রোল ফাঁকা রেখে একদম শেষের পরের রোল (যেমন 21) অটো আনা
+  const fetchNextTailRoll = async (clsId, secId) => {
+    try {
+      const res = await axiosClient.get(
+        `/students/next-roll?class_id=${clsId}&section_id=${secId}`
+      );
+      if (res.data?.next_roll) {
+        setFormData((prev) => ({ ...prev, roll_no: res.data.next_roll }));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const openAddModal = () => {
     setEditingStudent(null);
+    setSections([]);
     setFormData({
       name: "",
       password: "",
-      admission_no: "",
+      admission_no: `ADM-2026-${Math.floor(100 + Math.random() * 900)}`,
       roll_no: "",
       class_id: "",
       section_id: "",
@@ -141,20 +155,21 @@ export default function Students() {
       guardian_phone: "",
       address: "",
     });
-    setSections([]);
     setIsModalOpen(true);
   };
 
-  const handleEditClick = async (student) => {
+  const openEditModal = async (student) => {
     setEditingStudent(student);
-    const classId = student.class_id || "";
-
+    if (student.class_id) {
+      const res = await axiosClient.get(`/academic/sections?class_id=${student.class_id}`);
+      setSections(res.data?.data || []);
+    }
     setFormData({
       name: student.user?.name || "",
       password: "",
       admission_no: student.admission_no || "",
       roll_no: student.roll_no || "",
-      class_id: classId,
+      class_id: student.class_id || "",
       section_id: student.section_id || "",
       academic_year_id: student.academic_year_id || 1,
       admission_month: 1,
@@ -162,149 +177,141 @@ export default function Students() {
       guardian_phone: student.guardian_phone || "",
       address: student.address || "",
     });
-
-    if (classId) {
-      try {
-        const res = await axiosClient.get(`/academic/sections?class_id=${classId}`);
-        const data = res.data?.data || res.data || [];
-        setSections(Array.isArray(data) ? data : []);
-      } catch (err) {
-        console.error("Failed to fetch sections:", err);
-        setSections([]);
-      }
-    } else {
-      setSections([]);
-    }
-
     setIsModalOpen(true);
   };
 
-  const handleSubmit = async (e) => {
+  const handleSaveStudent = async (e) => {
     e.preventDefault();
-
     try {
-      const payload = {
-        ...formData,
-        name: formData.name.trim(),
-        admission_no: formData.admission_no.trim(),
-        roll_no: formData.roll_no.trim(),
-        guardian_name: formData.guardian_name.trim(),
-        guardian_phone: formData.guardian_phone.trim(),
-        address: formData.address.trim(),
-        class_id: Number(formData.class_id),
-        section_id: Number(formData.section_id),
-        academic_year_id: Number(formData.academic_year_id),
-        admission_month: Number(formData.admission_month),
-      };
-
       if (editingStudent) {
-        if (!payload.password) {
-          delete payload.password;
-        }
-        await axiosClient.put(`/students/${editingStudent.id}`, payload);
+        await axiosClient.put(`/students/${editingStudent.id}`, {
+          name: formData.name,
+          admission_no: formData.admission_no,
+          roll_no: formData.roll_no,
+          class_id: Number(formData.class_id),
+          section_id: Number(formData.section_id),
+          guardian_name: formData.guardian_name,
+          guardian_phone: formData.guardian_phone,
+          address: formData.address,
+        });
         alert("Student updated successfully!");
       } else {
-        const res = await axiosClient.post("/students", payload);
+        await axiosClient.post("/students", {
+          ...formData,
+          password: formData.password || "12345",
+          class_id: Number(formData.class_id),
+          section_id: Number(formData.section_id),
+          academic_year_id: 1,
+          admission_month: Number(formData.admission_month),
+        });
         alert(
-          res.data?.message ||
-            "Student admitted & prorated fee invoices generated successfully!"
+          `Student admitted with Roll #${formData.roll_no}! Login ID: ${formData.admission_no} | Default Password: 12345`
         );
       }
-
-      handleCloseModal();
+      setIsModalOpen(false);
       fetchStudents();
     } catch (err) {
-      console.error("Student action failed:", err);
-      alert(
-        err.response?.data?.message ||
-          "Failed to save student. Please try again."
-      );
+      alert(err.response?.data?.message || "Failed to save student");
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this student?")) {
-      return;
-    }
-
+  const handleIssueTC = async (e) => {
+    e.preventDefault();
+    if (!tcModalStudent) return;
     try {
-      await axiosClient.delete(`/students/${id}`);
-      alert("Student deleted successfully!");
+      await axiosClient.post(`/students/${tcModalStudent.id}/issue-tc`, tcForm);
+      alert(
+        `Transfer Certificate (TC) issued for ${tcModalStudent.user?.name} (Roll #${tcModalStudent.roll_no}). This roll number will remain vacant.`
+      );
+      setTcModalStudent(null);
       fetchStudents();
     } catch (err) {
-      console.error("Failed to delete student:", err);
-      alert(
-        "Failed to delete student: " +
-          (err.response?.data?.message || err.message)
-      );
+      alert(err.response?.data?.message || "Failed to issue TC");
     }
   };
 
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-    setEditingStudent(null);
-    setSections([]);
-    setFormData({
-      name: "",
-      password: "",
-      admission_no: "",
-      roll_no: "",
-      class_id: "",
-      section_id: "",
-      academic_year_id: 1,
-      admission_month: new Date().getMonth() + 1,
-      guardian_name: "",
-      guardian_phone: "",
-      address: "",
-    });
+  const handleDelete = async (student) => {
+    if (!window.confirm(`Delete ${student.user?.name}?`)) return;
+    try {
+      await axiosClient.delete(`/students/${student.id}`);
+      fetchStudents();
+    } catch (err) {
+      alert(err.response?.data?.message || "Delete failed");
+    }
   };
 
-  // Prorated Fee Preview Calculator for New Admission
-  const admM = Number(formData.admission_month || 1);
-  const tuitionMonthsCount = 13 - admM;
-  const upcomingExams = [
-    ...(admM <= 4 ? ["April (1st Term)"] : []),
-    ...(admM <= 8 ? ["August (Mid-Term)"] : []),
-    ...(admM <= 12 ? ["December (Final)"] : []),
-  ];
-  const estimatedTotalFee =
-    5000 + 800 + tuitionMonthsCount * 1500 + upcomingExams.length * 1000;
+  const activeStudents = students.filter((s) => (s.status || "ACTIVE") === "ACTIVE");
+  const tcStudents = students.filter((s) => s.status === "TC");
+  const displayedStudents = statusTab === "ACTIVE" ? activeStudents : tcStudents;
 
   return (
     <div className="p-8 bg-slate-50 min-h-screen">
       {/* Header */}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">
-            Student Directory
+            Student Directory & Transfer Certificate (TC) Registry
           </h1>
           <p className="text-sm text-slate-500">
-            Manage all student enrollments and academic allocations ({students.length} records)
+            Vacant roll preservation for TC students • Tail-end roll allocation for new admissions
           </p>
         </div>
 
+        {isAdmin && (
+          <button
+            onClick={openAddModal}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm flex items-center gap-2 transition"
+          >
+            <Plus size={18} /> Admit New Student
+          </button>
+        )}
+      </div>
+
+      {/* Active vs TC Issued Tabs */}
+      <div className="flex flex-wrap gap-3 mb-6">
         <button
-          onClick={handleAddStudent}
-          className="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg shadow-sm transition"
+          onClick={() => setStatusTab("ACTIVE")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            statusTab === "ACTIVE"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+          }`}
         >
-          + Add New Student
+          <UserCheck size={15} /> Active Enrolled Students ({activeStudents.length})
+        </button>
+
+        <button
+          onClick={() => setStatusTab("TC")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
+            statusTab === "TC"
+              ? "bg-rose-600 text-white shadow-xs"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <UserMinus size={15} /> TC Issued / Vacant Rolls ({tcStudents.length})
         </button>
       </div>
 
-      {/* Filter / Search Bar */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-4 mb-6">
-        <input
-          type="text"
-          placeholder="Search by name, roll, admission no, or phone..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 min-w-[220px] px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-        />
+      {/* Filter Bar */}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs grid grid-cols-1 md:grid-cols-4 gap-3 mb-6">
+        <div className="relative md:col-span-2">
+          <Search className="absolute left-3 top-2.5 text-slate-400" size={16} />
+          <input
+            type="text"
+            placeholder="Search by Name, Admission No, Roll No, or Phone..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              fetchStudents(selectedClass, selectedSection, e.target.value);
+            }}
+            className="w-full pl-9 pr-3 py-2 border rounded-lg text-sm"
+          />
+        </div>
 
         <select
           value={selectedClass}
           onChange={(e) => handleFilterClassChange(e.target.value)}
-          className="px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+          className="border p-2 rounded-lg text-sm font-semibold"
         >
           <option value="">All Classes</option>
           {classes.map((c) => (
@@ -316,9 +323,11 @@ export default function Students() {
 
         <select
           value={selectedSection}
-          onChange={(e) => setSelectedSection(e.target.value)}
-          disabled={!selectedClass}
-          className="px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm disabled:bg-slate-100 disabled:text-slate-400"
+          onChange={(e) => {
+            setSelectedSection(e.target.value);
+            fetchStudents(selectedClass, e.target.value, search);
+          }}
+          className="border p-2 rounded-lg text-sm font-semibold"
         >
           <option value="">All Sections</option>
           {filterSections.map((s) => (
@@ -329,351 +338,344 @@ export default function Students() {
         </select>
       </div>
 
-      {/* Student Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-sm">
-                <th className="p-4">DB ID</th>
-                <th className="p-4">Adm. No</th>
-                <th className="p-4">Name</th>
-                <th className="p-4">Class & Section</th>
-                <th className="p-4">Roll</th>
-                <th className="p-4">Guardian & Phone</th>
-                <th className="p-4">Login Identifier</th>
-                <th className="p-4 text-right">Actions</th>
+      {/* Students Table */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-xs uppercase">
+              <th className="p-4">Roll No</th>
+              <th className="p-4">Admission No (Login ID)</th>
+              <th className="p-4">Student Name</th>
+              <th className="p-4">Class & Section</th>
+              <th className="p-4">Guardian & Phone</th>
+              {statusTab === "TC" && <th className="p-4">TC Date & Reason</th>}
+              {isAdmin && <th className="p-4 text-right">Actions</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {loading ? (
+              <tr>
+                <td colSpan="7" className="p-8 text-center text-slate-400">
+                  Loading student records...
+                </td>
               </tr>
-            </thead>
-
-            <tbody className="divide-y divide-slate-200 text-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan="8" className="text-center p-6 text-slate-500">
-                    Loading records...
+            ) : displayedStudents.length === 0 ? (
+              <tr>
+                <td colSpan="7" className="p-8 text-center text-slate-400">
+                  {statusTab === "TC"
+                    ? "No students have taken Transfer Certificate (TC) yet."
+                    : "No active students found."}
+                </td>
+              </tr>
+            ) : (
+              displayedStudents.map((st) => (
+                <tr key={st.id} className="hover:bg-slate-50">
+                  <td className="p-4">
+                    <span
+                      className={`font-mono font-extrabold px-2.5 py-1 rounded text-xs ${
+                        st.status === "TC"
+                          ? "bg-rose-100 text-rose-700 line-through"
+                          : "bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      #{st.roll_no}
+                    </span>
                   </td>
-                </tr>
-              ) : students.length === 0 ? (
-                <tr>
-                  <td colSpan="8" className="text-center p-6 text-slate-400">
-                    No students found.
+                  <td className="p-4 font-mono font-bold text-slate-700">
+                    {st.admission_no}
                   </td>
+                  <td className="p-4 font-bold text-slate-900">
+                    {st.user?.name}
+                    {st.status === "TC" && (
+                      <span className="ml-2 text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded-full">
+                        TC ISSUED (VACANT)
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-4 text-slate-700">
+                    {st.class?.name} ({st.section?.name})
+                  </td>
+                  <td className="p-4 text-xs text-slate-600">
+                    <div className="font-semibold text-slate-800">{st.guardian_name}</div>
+                    <div>{st.guardian_phone}</div>
+                  </td>
+                  {statusTab === "TC" && (
+                    <td className="p-4 text-xs">
+                      <div className="font-mono font-bold text-rose-700">{st.tc_date}</div>
+                      <div className="text-slate-500">{st.tc_reason}</div>
+                    </td>
+                  )}
+                  {isAdmin && (
+                    <td className="p-4 text-right">
+                      <div className="flex justify-end gap-1.5">
+                        {st.status !== "TC" && (
+                          <button
+                            onClick={() => setTcModalStudent(st)}
+                            className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-2.5 py-1 rounded text-xs font-bold flex items-center gap-1"
+                            title="Issue Transfer Certificate & Mark Roll Vacant"
+                          >
+                            <FileText size={12} /> Issue TC
+                          </button>
+                        )}
+                        <Link
+                          to={`/certificates?student_id=${st.id}`}
+                          className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded text-xs font-semibold"
+                        >
+                          Docs
+                        </Link>
+                        <button
+                          onClick={() => openEditModal(st)}
+                          className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 rounded text-xs font-semibold"
+                        >
+                          <Edit3 size={12} />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(st)}
+                          className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2.5 py-1 rounded text-xs font-semibold"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
-              ) : (
-                students.map((student) => (
-                  <tr
-                    key={student.id}
-                    className="hover:bg-slate-50 transition"
-                  >
-                    <td className="p-4 font-mono font-bold text-blue-600">
-                      #{student.id}
-                    </td>
-
-                    <td className="p-4 font-semibold text-slate-700">
-                      {student.admission_no || "N/A"}
-                    </td>
-
-                    <td className="p-4 font-medium text-slate-900">
-                      {student.user?.name || "N/A"}
-                    </td>
-
-                    <td className="p-4">
-                      <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded text-xs font-semibold mr-1">
-                        {student.class?.name || `Class ${student.class_id}`}
-                      </span>
-                      <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">
-                        {student.section?.name || "Sec A"}
-                      </span>
-                    </td>
-
-                    <td className="p-4 font-semibold text-slate-700">
-                      {student.roll_no || "N/A"}
-                    </td>
-
-                    <td className="p-4 text-slate-600">
-                      <div>{student.guardian_name || "N/A"}</div>
-                      {student.guardian_phone && (
-                        <div className="text-xs font-mono text-slate-400">
-                          {student.guardian_phone}
-                        </div>
-                      )}
-                    </td>
-
-                    <td className="p-4 font-mono text-xs text-slate-500">
-                      {student.admission_no || "N/A"}
-                    </td>
-
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2">
-                      <Link
-                        to={`/certificates?student_id=${student.id}`}
-                        className="inline-block text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded transition font-semibold"
-                      >
-                        Docs / PDF
-                      </Link>
-
-                      <button
-                        onClick={() => handleEditClick(student)}
-                        className="text-indigo-600 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded transition"
-                      >
-                        Edit
-                      </button>
-
-                      <button
-                        onClick={() => handleDelete(student.id)}
-                        className="text-rose-600 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded transition"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
 
-      {/* Student Modal */}
+      {/* ISSUE TC MODAL */}
+      {tcModalStudent && (
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          onClick={() => setTcModalStudent(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-slate-800">
+              Issue Transfer Certificate (TC)
+            </h3>
+            <p className="text-xs text-slate-500 mt-1 mb-4">
+              Student: <strong>{tcModalStudent.user?.name}</strong> (Roll #
+              {tcModalStudent.roll_no}) • This roll number will stay permanently vacant and will NOT be reassigned to new admissions.
+            </p>
+
+            <form onSubmit={handleIssueTC} className="space-y-4 text-sm">
+              <div>
+                <label className="text-xs font-bold text-slate-600">TC Issue Date *</label>
+                <input
+                  required
+                  type="date"
+                  value={tcForm.tc_date}
+                  onChange={(e) => setTcForm({ ...tcForm, tc_date: e.target.value })}
+                  className="w-full border p-2.5 rounded-xl mt-1"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-600">Reason for Leaving *</label>
+                <input
+                  required
+                  type="text"
+                  value={tcForm.tc_reason}
+                  onChange={(e) => setTcForm({ ...tcForm, tc_reason: e.target.value })}
+                  className="w-full border p-2.5 rounded-xl mt-1"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTcModalStudent(null)}
+                  className="px-4 py-2 border rounded-xl text-slate-600 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold"
+                >
+                  Confirm TC & Mark Roll Vacant
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT STUDENT MODAL */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-xl p-6 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center mb-5">
-              <h2 className="text-xl font-bold text-slate-800">
-                {editingStudent ? "Edit Student" : "Student Admission"}
-              </h2>
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+          onClick={() => setIsModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-slate-800 mb-4">
+              {editingStudent ? "Update Student Information" : "Admit New Student (Tail-End Roll)"}
+            </h3>
 
-              <button
-                type="button"
-                onClick={handleCloseModal}
-                className="text-slate-400 hover:text-slate-700 text-xl"
-              >
-                ✕
-              </button>
-            </div>
+            <form onSubmit={handleSaveStudent} className="space-y-4 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Student Full Name *</label>
+                  <input
+                    required
+                    type="text"
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    className="w-full border p-2.5 rounded-xl mt-1"
+                  />
+                </div>
 
-            <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-4">
-              {/* Full Name */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Full Name
-                </label>
-                <input
-                  required
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) =>
-                    setFormData({ ...formData, name: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+                <div>
+                  <label className="text-xs font-bold text-slate-600">
+                    Admission No (Student Login ID) *
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={formData.admission_no}
+                    onChange={(e) =>
+                      setFormData({ ...formData, admission_no: e.target.value })
+                    }
+                    className="w-full border p-2.5 rounded-xl mt-1 font-mono"
+                  />
+                </div>
               </div>
 
-              {/* Password */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Password
-                  {editingStudent && (
-                    <span className="text-slate-400 ml-1">
-                      (leave blank to keep current)
-                    </span>
-                  )}
-                </label>
-                <input
-                  required={!editingStudent}
-                  type="password"
-                  value={formData.password}
-                  onChange={(e) =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Class *</label>
+                  <select
+                    required
+                    value={formData.class_id}
+                    onChange={(e) => handleModalClassChange(e.target.value)}
+                    className="w-full border p-2.5 rounded-xl mt-1"
+                  >
+                    <option value="">Choose Class</option>
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Section *</label>
+                  <select
+                    required
+                    value={formData.section_id}
+                    onChange={(e) => {
+                      setFormData({ ...formData, section_id: e.target.value });
+                      if (!editingStudent && formData.class_id && e.target.value) {
+                        fetchNextTailRoll(formData.class_id, e.target.value);
+                      }
+                    }}
+                    className="w-full border p-2.5 rounded-xl mt-1"
+                  >
+                    <option value="">Choose Section</option>
+                    {sections.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-600">
+                    Auto Tail-End Roll *
+                  </label>
+                  <input
+                    required
+                    type="text"
+                    value={formData.roll_no}
+                    onChange={(e) => setFormData({ ...formData, roll_no: e.target.value })}
+                    className="w-full border p-2.5 rounded-xl mt-1 font-mono font-bold bg-blue-50 text-blue-800"
+                  />
+                </div>
               </div>
 
-              {/* Admission No */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Admission No (User ID)
-                </label>
-                <input
-                  required
-                  type="text"
-                  value={formData.admission_no}
-                  onChange={(e) =>
-                    setFormData({ ...formData, admission_no: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              {/* Roll No */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Roll No
-                </label>
-                <input
-                  required
-                  type="text"
-                  value={formData.roll_no}
-                  onChange={(e) =>
-                    setFormData({ ...formData, roll_no: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              {/* Class */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Class
-                </label>
-                <select
-                  required
-                  value={formData.class_id}
-                  onChange={(e) => handleClassChange(e.target.value)}
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="">Select Class</option>
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Section */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Section
-                </label>
-                <select
-                  required
-                  value={formData.section_id}
-                  onChange={(e) =>
-                    setFormData({ ...formData, section_id: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="">Select Section</option>
-                  {sections.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Admission Month (Only for New Student Admission) */}
               {!editingStudent && (
-                <div className="col-span-2 bg-blue-50/70 border border-blue-200 rounded-xl p-3.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                    <div>
-                      <label className="text-xs font-bold text-blue-900">
-                        Admission / Joining Month (2026) *
-                      </label>
-                      <select
-                        value={formData.admission_month}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            admission_month: Number(e.target.value),
-                          })
-                        }
-                        className="w-full border border-blue-300 bg-white p-2 rounded-lg mt-1 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      >
-                        {MONTHS.map((m) => (
-                          <option key={m.value} value={m.value}>
-                            {m.label} 2026
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">Admission Month</label>
+                    <select
+                      value={formData.admission_month}
+                      onChange={(e) =>
+                        setFormData({ ...formData, admission_month: e.target.value })
+                      }
+                      className="w-full border p-2.5 rounded-xl mt-1"
+                    >
+                      {MONTHS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                    <div className="text-xs text-slate-700 space-y-1">
-                      <div className="font-bold text-blue-900">
-                        Auto-Generated Fee Summary:
-                      </div>
-                      <div>• Admission (৳5,000) + Lab (৳800)</div>
-                      <div>
-                        • Tuition ({MONTHS[admM - 1]?.label}–Dec):{" "}
-                        <strong>{tuitionMonthsCount} mo × ৳1,500</strong>
-                      </div>
-                      <div>
-                        • Exams:{" "}
-                        <strong>
-                          {upcomingExams.length > 0
-                            ? upcomingExams.join(", ")
-                            : "None"}
-                        </strong>
-                      </div>
-                      <div className="text-emerald-700 font-extrabold pt-0.5">
-                        Total Initial Dues: ৳ {estimatedTotalFee.toLocaleString()}
-                      </div>
-                    </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">
+                      Portal Password (Default: 12345)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="12345"
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      className="w-full border p-2.5 rounded-xl mt-1"
+                    />
                   </div>
                 </div>
               )}
 
-              {/* Guardian Name */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Guardian Name
-                </label>
-                <input
-                  type="text"
-                  value={formData.guardian_name}
-                  onChange={(e) =>
-                    setFormData({ ...formData, guardian_name: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Guardian Name</label>
+                  <input
+                    type="text"
+                    value={formData.guardian_name}
+                    onChange={(e) =>
+                      setFormData({ ...formData, guardian_name: e.target.value })
+                    }
+                    className="w-full border p-2.5 rounded-xl mt-1"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Guardian Phone</label>
+                  <input
+                    type="text"
+                    value={formData.guardian_phone}
+                    onChange={(e) =>
+                      setFormData({ ...formData, guardian_phone: e.target.value })
+                    }
+                    className="w-full border p-2.5 rounded-xl mt-1"
+                  />
+                </div>
               </div>
 
-              {/* Guardian Phone */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Guardian Phone
-                </label>
-                <input
-                  type="text"
-                  value={formData.guardian_phone}
-                  onChange={(e) =>
-                    setFormData({ ...formData, guardian_phone: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              {/* Address */}
-              <div className="col-span-2">
-                <label className="text-xs font-semibold text-slate-600">
-                  Address
-                </label>
-                <textarea
-                  rows="3"
-                  value={formData.address}
-                  onChange={(e) =>
-                    setFormData({ ...formData, address: e.target.value })
-                  }
-                  className="w-full border p-2 rounded mt-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              {/* Modal Buttons */}
-              <div className="col-span-2 flex justify-end gap-2 mt-4">
+              <div className="flex justify-end gap-2 pt-3 border-t">
                 <button
                   type="button"
-                  onClick={handleCloseModal}
-                  className="px-4 py-2 border rounded-lg text-slate-600 text-sm hover:bg-slate-50 transition"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 border rounded-xl text-slate-600 font-semibold"
                 >
                   Cancel
                 </button>
-
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold"
                 >
-                  {editingStudent ? "Update Student" : "Admit & Generate Fees"}
+                  {editingStudent ? "Save Changes" : "Complete Admission"}
                 </button>
               </div>
             </form>

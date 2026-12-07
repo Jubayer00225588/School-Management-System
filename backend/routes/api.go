@@ -2,6 +2,9 @@ package routes
 
 import (
 	"fmt"
+	"io"
+	"encoding/json"
+	"bytes"
 	"math"
 	"net/http"
 	"school-management-backend/config"
@@ -531,7 +534,49 @@ func SetupRoutes(
 				exams.GET("", examCtrl.GetExams)
 				exams.POST("", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), examCtrl.CreateExam)
 				exams.POST("/schedule", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), examCtrl.CreateSchedule)
-				exams.POST("/marks", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), examCtrl.SubmitMarks)
+				exams.POST("/marks", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), func(c *gin.Context) {
+					roleVal, _ := c.Get("userRole")
+					role := fmt.Sprintf("%v", roleVal)
+					if role == "TEACHER" {
+						bodyBytes, _ := c.GetRawData()
+						var payload struct {
+							ExamScheduleID uint `json:"exam_schedule_id"`
+							Entries        []struct {
+								StudentID uint `json:"student_id"`
+							} `json:"entries"`
+						}
+						_ = json.Unmarshal(bodyBytes, &payload)
+
+						var teacherID uint
+						database.DB.Table("teachers").Select("id").Where("user_id = ?", c.GetUint("userID")).Scan(&teacherID)
+
+						var sched struct {
+							ClassID   uint
+							SubjectID uint
+						}
+						database.DB.Table("exam_schedules").Select("class_id, subject_id").Where("id = ?", payload.ExamScheduleID).Scan(&sched)
+
+						for _, entry := range payload.Entries {
+							var stSectionID uint
+							database.DB.Table("students").Select("section_id").Where("id = ?", entry.StudentID).Scan(&stSectionID)
+
+							var allowed int64
+							database.DB.Table("class_routines").
+								Where("teacher_id = ? AND class_id = ? AND section_id = ? AND subject_id = ?", teacherID, sched.ClassID, stSectionID, sched.SubjectID).
+								Count(&allowed)
+
+							if allowed == 0 {
+								c.JSON(http.StatusForbidden, gin.H{
+									"status":  "error",
+									"message": "Access denied: You can only enter or update exam marks for your own assigned subject, class, and section.",
+								})
+								return
+							}
+						}
+						c.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+					}
+					examCtrl.SubmitMarks(c)
+				})
 				exams.GET("/:exam_id/students/:student_id/report", examCtrl.GetReportCard)
 				exams.GET("/:exam_id/schedules", func(c *gin.Context) {
 					examID := c.Param("exam_id")
@@ -578,8 +623,21 @@ func SetupRoutes(
 				assignments.GET("", func(c *gin.Context) {
 					classID := c.Query("class_id")
 					sectionID := c.Query("section_id")
-					role := c.GetString("role")
+					roleVal, _ := c.Get("userRole")
+					role := fmt.Sprintf("%v", roleVal)
 					userID := c.GetUint("userID")
+					var loggedTeacherID uint
+					if role == "STUDENT" {
+						var stScope struct {
+							ClassID   uint
+							SectionID uint
+						}
+						database.DB.Table("students").Select("class_id, section_id").Where("user_id = ? AND deleted_at IS NULL", userID).Scan(&stScope)
+						classID = fmt.Sprintf("%d", stScope.ClassID)
+						sectionID = fmt.Sprintf("%d", stScope.SectionID)
+					} else if role == "TEACHER" {
+						database.DB.Table("teachers").Select("id").Where("user_id = ?", userID).Scan(&loggedTeacherID)
+					}
 
 					type AssignmentItem struct {
 						ID             uint    `json:"id"`
@@ -620,6 +678,12 @@ func SetupRoutes(
 						Joins("LEFT JOIN teachers t ON t.id = a.teacher_id").
 						Joins("LEFT JOIN users tu ON tu.id = t.user_id").
 						Where("a.deleted_at IS NULL")
+					if role == "TEACHER" {
+						q = q.Where(
+							"(a.teacher_id = ? OR EXISTS (SELECT 1 FROM class_routines cr WHERE cr.teacher_id = ? AND cr.class_id = a.class_id AND cr.section_id = a.section_id AND cr.subject_id = a.subject_id))",
+							loggedTeacherID, loggedTeacherID,
+						)
+					}
 
 					// যদি Student লগইন করে, শুধু তার ক্লাস ও সেকশনের অ্যাসাইনমেন্ট দেখাবে
 					var studentID uint
@@ -761,6 +825,20 @@ func SetupRoutes(
 					assignID := c.Param("id")
 					studentID := c.Param("student_id")
 
+					roleValPut, _ := c.Get("userRole")
+					if fmt.Sprintf("%v", roleValPut) == "TEACHER" {
+						var tchID uint
+						database.DB.Table("teachers").Select("id").Where("user_id = ?", c.GetUint("userID")).Scan(&tchID)
+						var allowed int64
+						database.DB.Table("assignments a").
+							Where("a.id = ? AND (a.teacher_id = ? OR EXISTS (SELECT 1 FROM class_routines cr WHERE cr.teacher_id = ? AND cr.class_id = a.class_id AND cr.section_id = a.section_id AND cr.subject_id = a.subject_id))", assignID, tchID, tchID).
+							Count(&allowed)
+						if allowed == 0 {
+							c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Access denied: You can only evaluate assignments for your own assigned subject."})
+							return
+						}
+					}
+
 					var req struct {
 						Status        string  `json:"status" binding:"required"` // SUBMITTED | UNSUBMITTED | EVALUATED
 						MarksObtained float64 `json:"marks_obtained"`
@@ -776,6 +854,16 @@ func SetupRoutes(
 							DELETE FROM assignment_submissions WHERE assignment_id = ? AND student_id = ?
 						`, assignID, studentID)
 						c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Marked as UNSUBMITTED"})
+						return
+					}
+
+					var maxMarks float64
+					database.DB.Table("assignments").Select("COALESCE(max_marks, 100)").Where("id = ?", assignID).Scan(&maxMarks)
+					if maxMarks > 0 && req.MarksObtained > maxMarks {
+						c.JSON(http.StatusBadRequest, gin.H{
+							"status":  "error",
+							"message": fmt.Sprintf("Marks obtained (%.1f) cannot exceed max marks (%.1f)", req.MarksObtained, maxMarks),
+						})
 						return
 					}
 
@@ -802,6 +890,19 @@ func SetupRoutes(
 				// 6. Delete Assignment
 				assignments.DELETE("/:id", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), func(c *gin.Context) {
 					id := c.Param("id")
+					roleValDel, _ := c.Get("userRole")
+					if fmt.Sprintf("%v", roleValDel) == "TEACHER" {
+						var tchID uint
+						database.DB.Table("teachers").Select("id").Where("user_id = ?", c.GetUint("userID")).Scan(&tchID)
+						var allowed int64
+						database.DB.Table("assignments a").
+							Where("a.id = ? AND (a.teacher_id = ? OR EXISTS (SELECT 1 FROM class_routines cr WHERE cr.teacher_id = ? AND cr.class_id = a.class_id AND cr.section_id = a.section_id AND cr.subject_id = a.subject_id))", id, tchID, tchID).
+							Count(&allowed)
+						if allowed == 0 {
+							c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Access denied: You can only delete assignments for your own assigned subject."})
+							return
+						}
+					}
 					database.DB.Exec("DELETE FROM assignment_submissions WHERE assignment_id = ?", id)
 					database.DB.Exec("DELETE FROM assignments WHERE id = ?", id)
 					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Assignment deleted"})
@@ -820,6 +921,10 @@ func SetupRoutes(
 				})
 
 				fees.GET("/invoices", func(c *gin.Context) {
+					roleVal, _ := c.Get("userRole")
+					role := fmt.Sprintf("%v", roleVal)
+					userID := c.GetUint("userID")
+
 					search := c.Query("search")
 					status := c.Query("status")
 					classID := c.Query("class_id")
@@ -828,7 +933,7 @@ func SetupRoutes(
 
 					type InvoiceRow struct {
 						ID             uint           `json:"id"`
-						InvoiceNo      string         `gorm:"column:invoice_no" json:"invoice_number"`
+						InvoiceNo      string         `gorm:"column:invoice_no" json:"invoice_no"`
 						StudentID      uint           `json:"student_id"`
 						Student        models.Student `gorm:"foreignKey:StudentID" json:"student"`
 						FeeStructureID uint           `json:"fee_structure_id"`
@@ -851,24 +956,30 @@ func SetupRoutes(
 						Joins("INNER JOIN users ON users.id = students.user_id").
 						Where("fee_invoices.deleted_at IS NULL")
 
-					if status != "" {
-						query = query.Where("fee_invoices.status = ?", status)
-					}
-					if classID != "" {
-						query = query.Where("students.class_id = ?", classID)
-					}
-					if month != "" {
-						query = query.Where("fee_invoices.billing_month = ?", month)
-					}
-					if feeType != "" {
-						query = query.Where("fee_invoices.fee_type = ?", feeType)
-					}
-					if search != "" {
-						pattern := "%" + search + "%"
-						query = query.Where(
-							"(users.name ILIKE ? OR students.admission_no ILIKE ? OR students.roll_no ILIKE ? OR fee_invoices.invoice_no ILIKE ?)",
-							pattern, pattern, pattern, pattern,
-						)
+					if role == "STUDENT" {
+						var myStudentID uint
+						database.DB.Table("students").Select("id").Where("user_id = ? AND deleted_at IS NULL", userID).Scan(&myStudentID)
+						query = query.Where("fee_invoices.student_id = ?", myStudentID)
+					} else {
+						if status != "" {
+							query = query.Where("fee_invoices.status = ?", status)
+						}
+						if classID != "" {
+							query = query.Where("students.class_id = ?", classID)
+						}
+						if month != "" {
+							query = query.Where("fee_invoices.billing_month = ?", month)
+						}
+						if feeType != "" {
+							query = query.Where("fee_invoices.fee_type = ?", feeType)
+						}
+						if search != "" {
+							pattern := "%" + search + "%"
+							query = query.Where(
+								"(users.name ILIKE ? OR students.admission_no ILIKE ? OR students.roll_no ILIKE ? OR fee_invoices.invoice_no ILIKE ?)",
+								pattern, pattern, pattern, pattern,
+							)
+						}
 					}
 
 					if err := query.Order("fee_invoices.id ASC").Find(&list).Error; err != nil {
@@ -1085,13 +1196,410 @@ func SetupRoutes(
 			// =========================================================================
 			// MASTER CLASS SCHEDULE & TEACHER ROUTINE SYSTEM
 			// =========================================================================
+			
+			// =========================================================================
+			// STUDENT / TEACHER PERSONAL PORTAL, PROFILE & PASSWORD CHANGE
+			// =========================================================================
+			portal := protected.Group("/portal")
+			{
+				
+				portal.GET("/teacher-scope", func(c *gin.Context) {
+					userID := c.GetUint("userID")
+					var teacherID uint
+					database.DB.Table("teachers").Select("id").Where("user_id = ?", userID).Scan(&teacherID)
+
+					type ScopeItem struct {
+						ClassID     uint   `json:"class_id"`
+						ClassName   string `json:"class_name"`
+						SectionID   uint   `json:"section_id"`
+						SectionName string `json:"section_name"`
+						SubjectID   uint   `json:"subject_id"`
+						SubjectName string `json:"subject_name"`
+					}
+
+					var scopes []ScopeItem
+					if teacherID > 0 {
+						database.DB.Table("class_routines cr").
+							Select(`
+								DISTINCT cr.class_id, COALESCE(c.name, '') AS class_name,
+								cr.section_id, COALESCE(sec.name, '') AS section_name,
+								cr.subject_id, COALESCE(sub.name, '') AS subject_name
+							`).
+							Joins("JOIN classes c ON c.id = cr.class_id").
+							Joins("JOIN sections sec ON sec.id = cr.section_id").
+							Joins("JOIN subjects sub ON sub.id = cr.subject_id").
+							Where("cr.teacher_id = ?", teacherID).
+							Order("cr.class_id ASC, cr.section_id ASC, cr.subject_id ASC").
+							Scan(&scopes)
+					}
+
+					c.JSON(http.StatusOK, gin.H{
+						"status":     "success",
+						"teacher_id": teacherID,
+						"data":       scopes,
+					})
+				})
+
+				portal.GET("/me", func(c *gin.Context) {
+					userIDVal, _ := c.Get("userID")
+					roleVal, _ := c.Get("userRole")
+					uid := fmt.Sprintf("%v", userIDVal)
+					role := fmt.Sprintf("%v", roleVal)
+
+					var userRow struct {
+						ID     uint   `json:"id"`
+						Name   string `json:"name"`
+						Email  string `json:"email"`
+						Role   string `json:"role"`
+						Status string `json:"status"`
+					}
+					database.DB.Table("users").Select("id, name, email, role, status").Where("id = ?", uid).Scan(&userRow)
+
+					if role == "STUDENT" {
+						var st struct {
+							ID            uint   `json:"id"`
+							AdmissionNo   string `json:"admission_no"`
+							RollNo        string `json:"roll_no"`
+							ClassID       uint   `json:"class_id"`
+							ClassName     string `json:"class_name"`
+							SectionID     uint   `json:"section_id"`
+							SectionName   string `json:"section_name"`
+							GuardianName  string `json:"guardian_name"`
+							GuardianPhone string `json:"guardian_phone"`
+							Address       string `json:"address"`
+							Status        string `json:"status"`
+						}
+						database.DB.Table("students s").
+							Select(`
+								s.id, s.admission_no, s.roll_no, s.class_id, COALESCE(c.name, '') AS class_name,
+								s.section_id, COALESCE(sec.name, '') AS section_name,
+								COALESCE(s.guardian_name, '') AS guardian_name,
+								COALESCE(s.guardian_phone, '') AS guardian_phone,
+								COALESCE(s.address, '') AS address,
+								COALESCE(s.status, 'ACTIVE') AS status
+							`).
+							Joins("LEFT JOIN classes c ON c.id = s.class_id").
+							Joins("LEFT JOIN sections sec ON sec.id = s.section_id").
+							Where("s.user_id = ? AND s.deleted_at IS NULL", uid).
+							Scan(&st)
+
+						// Attendance summary
+						var attSummary struct {
+							Present int64 `json:"present"`
+							Absent  int64 `json:"absent"`
+							Late    int64 `json:"late"`
+							Total   int64 `json:"total"`
+						}
+						database.DB.Table("attendances").
+							Select(`
+								COUNT(*) FILTER (WHERE status = 'PRESENT') AS present,
+								COUNT(*) FILTER (WHERE status = 'ABSENT') AS absent,
+								COUNT(*) FILTER (WHERE status = 'LATE') AS late,
+								COUNT(*) AS total
+							`).
+							Where("student_id = ? AND deleted_at IS NULL", st.ID).
+							Scan(&attSummary)
+
+						// Fee summary
+						var feeSummary struct {
+							TotalInvoiced float64 `json:"total_invoiced"`
+							TotalPaid     float64 `json:"total_paid"`
+							TotalDue      float64 `json:"total_due"`
+						}
+						database.DB.Table("fee_invoices").
+							Select(`
+								COALESCE(SUM(total_amount), 0) AS total_invoiced,
+								COALESCE(SUM(paid_amount), 0) AS total_paid,
+								COALESCE(SUM(due_amount), 0) AS total_due
+							`).
+							Where("student_id = ? AND deleted_at IS NULL", st.ID).
+							Scan(&feeSummary)
+
+						// Issued books count
+						var activeBooks int64
+						database.DB.Table("book_issues").Where("student_id = ? AND status = 'ISSUED' AND deleted_at IS NULL", st.ID).Count(&activeBooks)
+
+						c.JSON(http.StatusOK, gin.H{
+							"status": "success",
+							"data": gin.H{
+								"user":         userRow,
+								"student":      st,
+								"attendance":   attSummary,
+								"fees":         feeSummary,
+								"active_books": activeBooks,
+							},
+						})
+						return
+					}
+
+					if role == "TEACHER" {
+						var tch struct {
+							ID             uint   `json:"id"`
+							EmployeeID     string `json:"employee_id"`
+							Designation    string `json:"designation"`
+							Specialization string `json:"specialization"`
+							Qualification  string `json:"qualification"`
+							Phone          string `json:"phone"`
+							Status         string `json:"status"`
+						}
+						database.DB.Table("teachers").
+							Select("id, employee_id, designation, specialization, qualification, phone, COALESCE(status, 'ACTIVE') AS status").
+							Where("user_id = ?", uid).
+							Scan(&tch)
+
+						var weeklyPeriods int64
+						database.DB.Table("class_routines").Where("teacher_id = ?", tch.ID).Count(&weeklyPeriods)
+
+						c.JSON(http.StatusOK, gin.H{
+							"status": "success",
+							"data": gin.H{
+								"user":           userRow,
+								"teacher":        tch,
+								"weekly_periods": weeklyPeriods,
+							},
+						})
+						return
+					}
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": gin.H{"user": userRow}})
+				})
+
+				
+				portal.GET("/my-attendance", func(c *gin.Context) {
+					userID := c.GetUint("userID")
+					year := c.Query("year")
+					if year == "" {
+						year = "2026"
+					}
+					month := c.Query("month") // e.g., "01".."12"
+
+					var stID uint
+					database.DB.Table("students").Select("id").Where("user_id = ? AND deleted_at IS NULL", userID).Scan(&stID)
+					if stID == 0 {
+						c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "Student profile not found"})
+						return
+					}
+
+					type MonthlyRow struct {
+						Month        string  `json:"month"`
+						PresentCount int64   `json:"present_count"`
+						AbsentCount  int64   `json:"absent_count"`
+						LateCount    int64   `json:"late_count"`
+						TotalDays    int64   `json:"total_days"`
+						Percentage   float64 `json:"percentage"`
+					}
+
+					var monthly []MonthlyRow
+					database.DB.Table("attendances").
+						Select(`
+							SUBSTRING(date, 1, 7) AS month,
+							COUNT(*) FILTER (WHERE UPPER(status) = 'PRESENT') AS present_count,
+							COUNT(*) FILTER (WHERE UPPER(status) = 'ABSENT') AS absent_count,
+							COUNT(*) FILTER (WHERE UPPER(status) = 'LATE') AS late_count,
+							COUNT(*) AS total_days,
+							ROUND(
+								CASE WHEN COUNT(*) > 0
+								THEN (COUNT(*) FILTER (WHERE UPPER(status) IN ('PRESENT', 'LATE')) * 100.0) / COUNT(*)
+								ELSE 0 END, 1
+							) AS percentage
+						`).
+						Where("student_id = ? AND deleted_at IS NULL AND date LIKE ?", stID, year+"-%").
+						Group("SUBSTRING(date, 1, 7)").
+						Order("month ASC").
+						Scan(&monthly)
+
+					type DailyRecord struct {
+						ID     uint   `json:"id"`
+						Date   string `json:"date"`
+						Status string `json:"status"`
+					}
+
+					var daily []DailyRecord
+					dq := database.DB.Table("attendances").
+						Select("id, date, UPPER(status) AS status").
+						Where("student_id = ? AND deleted_at IS NULL AND date LIKE ?", stID, year+"-%")
+					if month != "" {
+						dq = dq.Where("SUBSTRING(date, 6, 2) = ?", month)
+					}
+					dq.Order("date ASC").Scan(&daily)
+
+					c.JSON(http.StatusOK, gin.H{
+						"status": "success",
+						"data": gin.H{
+							"year":    year,
+							"monthly": monthly,
+							"daily":   daily,
+						},
+					})
+				})
+
+				portal.POST("/change-password", func(c *gin.Context) {
+					userIDVal, _ := c.Get("userID")
+					uid := fmt.Sprintf("%v", userIDVal)
+
+					var req struct {
+						CurrentPassword string `json:"current_password" binding:"required"`
+						NewPassword     string `json:"new_password" binding:"required"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+					if len(req.NewPassword) < 4 {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "New password must be at least 4 characters"})
+						return
+					}
+
+					var existingHash string
+					database.DB.Table("users").Select("password").Where("id = ?", uid).Scan(&existingHash)
+
+					var isValid bool
+					database.DB.Raw("SELECT (? = crypt(?, ?))", existingHash, req.CurrentPassword, existingHash).Scan(&isValid)
+					if !isValid {
+						c.JSON(http.StatusUnauthorized, gin.H{"status": "error", "message": "Current password is incorrect"})
+						return
+					}
+
+					if err := database.DB.Exec("UPDATE users SET password = crypt(?, gen_salt('bf', 10)), updated_at = NOW() WHERE id = ?", req.NewPassword, uid).Error; err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Failed to update password"})
+						return
+					}
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Password changed successfully!"})
+				})
+			}
+
+			// =========================================================================
+			// TC (TRANSFER CERTIFICATE) & NEXT TAIL-END ROLL NUMBER ENDPOINTS
+			// =========================================================================
+			students.GET("/next-roll", func(c *gin.Context) {
+				classID := c.Query("class_id")
+				sectionID := c.Query("section_id")
+				var maxRoll int
+				q := database.DB.Table("students").
+					Select("COALESCE(MAX(NULLIF(regexp_replace(roll_no, '[^0-9]', '', 'g'), '')::int), 0)").
+					Where("deleted_at IS NULL")
+				if classID != "" {
+					q = q.Where("class_id = ?", classID)
+				}
+				if sectionID != "" {
+					q = q.Where("section_id = ?", sectionID)
+				}
+				q.Scan(&maxRoll)
+				nextRoll := fmt.Sprintf("%02d", maxRoll+1)
+				c.JSON(http.StatusOK, gin.H{"status": "success", "next_roll": nextRoll, "max_roll": maxRoll})
+			})
+
+			students.POST("/:id/issue-tc", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), func(c *gin.Context) {
+				stID := c.Param("id")
+				var req struct {
+					TCDate   string `json:"tc_date"`
+					TCReason string `json:"tc_reason"`
+				}
+				_ = c.ShouldBindJSON(&req)
+				if req.TCDate == "" {
+					req.TCDate = time.Now().Format("2006-01-02")
+				}
+				if req.TCReason == "" {
+					req.TCReason = "Guardian Transfer / Relocation"
+				}
+
+				var userID uint
+				database.DB.Table("students").Select("user_id").Where("id = ?", stID).Scan(&userID)
+				if userID == 0 {
+					c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "Student not found"})
+					return
+				}
+
+				database.DB.Exec("UPDATE students SET status = 'TC', tc_date = ?, tc_reason = ?, updated_at = NOW() WHERE id = ?", req.TCDate, req.TCReason, stID)
+				database.DB.Exec("UPDATE users SET status = 'TC', updated_at = NOW() WHERE id = ?", userID)
+
+				c.JSON(http.StatusOK, gin.H{
+					"status":  "success",
+					"message": "Transfer Certificate (TC) recorded. Student roll number remains permanently vacant for this session.",
+				})
+			})
+
+			// =========================================================================
+			// COMBINED SECTION MERIT LIST & RANKING SYSTEM
+			// =========================================================================
+			exams.GET("/:exam_id/merit-list", func(c *gin.Context) {
+				examID := c.Param("exam_id")
+				classID := c.Query("class_id")
+
+				type MeritRow struct {
+					MeritRank     int     `json:"merit_rank"`
+					StudentID     uint    `json:"student_id"`
+					AdmissionNo   string  `json:"admission_no"`
+					RollNo        string  `json:"roll_no"`
+					StudentName   string  `json:"student_name"`
+					ClassID       uint    `json:"class_id"`
+					ClassName     string  `json:"class_name"`
+					SectionName   string  `json:"section_name"`
+					SubjectsCount int     `json:"subjects_count"`
+					TotalMarks    float64 `json:"total_marks"`
+					FullMarks     float64 `json:"full_marks"`
+					GPA           float64 `json:"gpa"`
+					Status        string  `json:"status"`
+				}
+
+				var rows []MeritRow
+				q := database.DB.Table("students st").
+					Select(`
+						st.id AS student_id,
+						st.admission_no,
+						st.roll_no,
+						u.name AS student_name,
+						st.class_id,
+						COALESCE(c.name, 'Class') AS class_name,
+						COALESCE(sec.name, 'Section') AS section_name,
+						COUNT(m.id) AS subjects_count,
+						COALESCE(SUM(m.obtained_marks), 0) AS total_marks,
+						COALESCE(SUM(es.full_marks), 0) AS full_marks,
+						ROUND(COALESCE(AVG(m.grade_point), 0), 2) AS gpa,
+						CASE WHEN MIN(m.obtained_marks) < 33 OR COUNT(m.id) = 0 THEN 'FAILED' ELSE 'PASSED' END AS status
+					`).
+					Joins("JOIN users u ON u.id = st.user_id").
+					Joins("LEFT JOIN classes c ON c.id = st.class_id").
+					Joins("LEFT JOIN sections sec ON sec.id = st.section_id").
+					Joins("JOIN exam_schedules es ON es.class_id = st.class_id AND es.exam_id = ? AND es.deleted_at IS NULL", examID).
+					Joins("JOIN marks m ON m.exam_schedule_id = es.id AND m.student_id = st.id AND m.deleted_at IS NULL").
+					Where("st.deleted_at IS NULL AND COALESCE(st.status, 'ACTIVE') = 'ACTIVE'")
+
+				if classID != "" {
+					q = q.Where("st.class_id = ?", classID)
+				}
+
+				q.Group("st.id, st.admission_no, st.roll_no, u.name, st.class_id, c.name, sec.name").
+					Order("CASE WHEN MIN(m.obtained_marks) < 33 THEN 1 ELSE 0 END ASC, total_marks DESC, gpa DESC, st.roll_no ASC").
+					Scan(&rows)
+
+				for i := range rows {
+					rows[i].MeritRank = i + 1
+				}
+
+				c.JSON(http.StatusOK, gin.H{"status": "success", "data": rows})
+			})
+
 			routines := protected.Group("/routines")
 			{
 				// 1. Get Routine Slots (Filter by class_id + section_id OR teacher_id)
 				routines.GET("", func(c *gin.Context) {
+					roleVal, _ := c.Get("userRole")
+					userIDVal, _ := c.Get("userID")
 					classID := c.Query("class_id")
 					sectionID := c.Query("section_id")
 					teacherID := c.Query("teacher_id")
+					if fmt.Sprintf("%v", roleVal) == "STUDENT" {
+						var stSec struct {
+							ClassID   uint
+							SectionID uint
+						}
+						database.DB.Table("students").Select("class_id, section_id").Where("user_id = ? AND deleted_at IS NULL", userIDVal).Scan(&stSec)
+						classID = fmt.Sprintf("%d", stSec.ClassID)
+						sectionID = fmt.Sprintf("%d", stSec.SectionID)
+						teacherID = ""
+					}
 
 					type RoutineSlot struct {
 						ID          uint   `json:"id"`
@@ -1362,7 +1870,7 @@ func SetupRoutes(
 				library.GET("/issues", func(c *gin.Context) {
 					statusFilter := c.Query("status")
 					search := c.Query("search")
-					role := c.GetString("role")
+					roleValLib, _ := c.Get("userRole"); role := fmt.Sprintf("%v", roleValLib)
 					userID := c.GetUint("userID")
 
 					type IssueDetail struct {
@@ -1478,7 +1986,7 @@ func SetupRoutes(
 						return
 					}
 
-					role := c.GetString("role")
+					roleValLib, _ := c.Get("userRole"); role := fmt.Sprintf("%v", roleValLib)
 					userID := c.GetUint("userID")
 
 					studentID := req.StudentID

@@ -15,6 +15,8 @@ import Fees from './pages/Fees';
 import Library from './pages/Library';
 import Notices from './pages/Notices';
 import Certificates from './pages/Certificates';
+import Profile from './pages/Profile';
+import MyAttendance from './pages/MyAttendance';
 
 export default function App() {
   return (
@@ -32,6 +34,14 @@ export default function App() {
             }
           />
           <Route
+            path="/profile"
+            element={
+              <ProtectedRoute>
+                <Profile />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/students"
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER']}>
@@ -44,6 +54,14 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
                 <Teachers />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/my-attendance"
+            element={
+              <ProtectedRoute allowedRoles={['STUDENT']}>
+                <MyAttendance />
               </ProtectedRoute>
             }
           />
@@ -65,14 +83,6 @@ export default function App() {
           />
           <Route
             path="/exams"
-            element={
-              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
-                <Exams />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/exams-results"
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
                 <Exams />

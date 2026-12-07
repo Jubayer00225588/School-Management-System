@@ -7,29 +7,25 @@ const axiosClient = axios.create({
   },
 });
 
-// প্রতি রিকোয়েস্টের সাথে স্বয়ংক্রিয়ভাবে JWT Token যুক্ত করার ইন্টারসেপ্টর
+// প্রতিটি ব্রাউজার ট্যাবের নিজস্ব sessionStorage থেকে JWT Token নেওয়া (যাতে এক ট্যাবের লগইন অন্য ট্যাবকে ওভাররাইট না করে)
 axiosClient.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const token = sessionStorage.getItem('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
   },
-  (error) => {
-    return Promise.reject(error);
-  }
+  (error) => Promise.reject(error)
 );
 
-// টোকেন এক্সপায়ার বা ইনভ্যালিড হলে অটো লগআউট হ্যান্ডলার
 axiosClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      // টোকেন না থাকলে সোজা লগইনে রিডাইরেক্ট
-      window.location.href = '/';
+      sessionStorage.removeItem('token');
+      sessionStorage.removeItem('user');
+      window.location.href = '/login';
     }
     return Promise.reject(error);
   }

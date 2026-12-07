@@ -1,5 +1,5 @@
 import React from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import {
   LayoutDashboard,
@@ -12,6 +12,7 @@ import {
   Award,
   Bell as BellIcon,
   Library as LibraryIcon,
+  UserCheck,
   LogOut,
 } from "lucide-react";
 
@@ -35,10 +36,16 @@ export default function Sidebar() {
       ],
     },
     {
-      name: "Students",
+      name: "Students & TC",
       path: "/students",
       icon: Users,
       roles: ["SUPER_ADMIN", "ADMIN", "TEACHER"],
+    },
+    {
+      name: "My Attendance",
+      path: "/my-attendance",
+      icon: CalendarCheck,
+      roles: ["STUDENT"],
     },
     {
       name: "Attendance",
@@ -53,7 +60,7 @@ export default function Sidebar() {
       roles: ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"],
     },
     {
-      name: "Exams & Results",
+      name: role === "STUDENT" ? "My Results & Rank" : "Exams & Merit List",
       path: "/exams",
       icon: FileSpreadsheet,
       roles: ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"],
@@ -65,7 +72,7 @@ export default function Sidebar() {
       roles: ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"],
     },
     {
-      name: "Fee & Invoices",
+      name: role === "STUDENT" ? "My Fee & Dues" : "Fee & Invoices",
       path: "/fees",
       icon: DollarSign,
       roles: ["SUPER_ADMIN", "ADMIN", "ACCOUNTANT", "STUDENT", "PARENT"],
@@ -96,6 +103,20 @@ export default function Sidebar() {
       icon: LibraryIcon,
       roles: ["SUPER_ADMIN", "ADMIN", "LIBRARIAN", "STUDENT", "TEACHER"],
     },
+    {
+      name: "My Profile & Password",
+      path: "/profile",
+      icon: UserCheck,
+      roles: [
+        "SUPER_ADMIN",
+        "ADMIN",
+        "TEACHER",
+        "STUDENT",
+        "PARENT",
+        "ACCOUNTANT",
+        "LIBRARIAN",
+      ],
+    },
   ];
 
   const allowedLinks = links.filter(
@@ -110,7 +131,7 @@ export default function Sidebar() {
             EduManage
           </h2>
           <span className="text-xs bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded font-mono mt-1 inline-block">
-            {role || "USER"}
+            {role || "USER"} PORTAL
           </span>
         </div>
 
@@ -138,7 +159,10 @@ export default function Sidebar() {
       </div>
 
       <div className="p-4 border-t border-slate-800">
-        <div className="flex items-center gap-3 px-3 py-2 mb-2">
+        <Link
+          to="/profile"
+          className="flex items-center gap-3 px-3 py-2 mb-2 rounded-lg hover:bg-slate-800 transition"
+        >
           <div className="w-8 h-8 rounded-full bg-blue-500 text-white flex items-center justify-center font-bold text-xs shrink-0">
             {user?.name?.charAt(0) || "U"}
           </div>
@@ -146,11 +170,11 @@ export default function Sidebar() {
             <p className="text-sm font-medium text-white truncate">
               {user?.name || "User"}
             </p>
-            <p className="text-xs text-slate-500 truncate">
-              {user?.email || `Role: ${role}`}
+            <p className="text-xs text-slate-400 truncate">
+              Change Password / Profile
             </p>
           </div>
-        </div>
+        </Link>
         <button
           onClick={logout}
           className="w-full flex items-center gap-3 px-3 py-2 text-sm text-rose-400 hover:bg-rose-500/10 rounded-lg transition"

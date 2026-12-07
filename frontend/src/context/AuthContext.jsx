@@ -8,7 +8,10 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const savedUser = localStorage.getItem('user');
+    // পূর্বের localStorage পরিষ্কার করা এবং ট্যাব-ভিত্তিক sessionStorage পড়া
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    const savedUser = sessionStorage.getItem('user');
     if (savedUser) {
       setUser(JSON.parse(savedUser));
     }
@@ -19,13 +22,16 @@ export const AuthProvider = ({ children }) => {
     const res = await axiosClient.post('/auth/login', { identifier, password });
     if (res.data.success) {
       const { token, user } = res.data.data;
-      localStorage.setItem('token', token);
-      localStorage.setItem('user', JSON.stringify(user));
+      sessionStorage.setItem('token', token);
+      sessionStorage.setItem('user', JSON.stringify(user));
       setUser(user);
       return res.data;
     }
   };
+
   const logout = () => {
+    sessionStorage.removeItem('token');
+    sessionStorage.removeItem('user');
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);

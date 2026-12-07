@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import axiosClient from "../api/axiosClient";
-import { Calendar, CheckCircle2, AlertCircle, Clock, CreditCard, Plus, RotateCcw } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import { CheckCircle2, AlertCircle, Clock, CreditCard, Plus, Calendar, RotateCcw } from "lucide-react";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -15,11 +16,14 @@ const FEE_TYPES = [
 ];
 
 export default function Fees() {
+  const { user } = useAuth();
+  const isStudent = user?.role === "STUDENT";
+  const canManage = ["SUPER_ADMIN", "ADMIN", "ACCOUNTANT"].includes(user?.role);
+
   const [invoices, setInvoices] = useState([]);
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Search & Filters (ডিফল্টভাবে খালি থাকবে যাতে সব ইনভয়েস সাথে সাথে দেখা যায়)
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedClass, setSelectedClass] = useState("");
@@ -48,13 +52,15 @@ export default function Fees() {
   });
 
   useEffect(() => {
-    fetchClasses();
+    if (!isStudent) {
+      fetchClasses();
+    }
   }, []);
 
   useEffect(() => {
     const delay = setTimeout(() => {
       fetchInvoices();
-    }, 200);
+    }, 150);
     return () => clearTimeout(delay);
   }, [search, statusFilter, selectedClass, monthFilter, feeTypeFilter]);
 
@@ -63,142 +69,64 @@ export default function Fees() {
       const res = await axiosClient.get("/academic/classes");
       setClasses(res.data?.data || []);
     } catch (err) {
-      console.error("Failed to fetch classes:", err);
+      console.error(err);
     }
   };
 
   const fetchInvoices = async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({
-        search: search.trim(),
-        status: statusFilter,
-        class_id: selectedClass,
-        month: monthFilter,
-        fee_type: feeTypeFilter,
-      });
+      const params = new URLSearchParams();
+      if (!isStudent) {
+        if (search) params.append("search", search);
+        if (statusFilter) params.append("status", statusFilter);
+        if (selectedClass) params.append("class_id", selectedClass);
+        if (monthFilter) params.append("month", monthFilter);
+        if (feeTypeFilter) params.append("fee_type", feeTypeFilter);
+      }
       const res = await axiosClient.get(`/fees/invoices?${params.toString()}`);
-      setInvoices(res.data?.data || []);
-    } catch (err) {
-      console.error("Failed to fetch invoices:", err);
-      setInvoices([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+      let list = res.data?.data || [];
 
-  const resetFilters = () => {
-    setSearch("");
-    setStatusFilter("");
-    setSelectedClass("");
-    setMonthFilter("");
-    setFeeTypeFilter("");
-  };
-
-  const openPaymentModal = (inv) => {
-    const total = Number(inv.total_amount ?? 0);
-    const paid = Number(inv.paid_amount ?? 0);
-    const due = Number(inv.due_amount ?? total - paid);
-
-    setSelectedInvoice(inv);
-    setPayAmount(due > 0 ? due : "");
-  };
-
-  const handleRecordPayment = async (e) => {
-    e.preventDefault();
-    if (!selectedInvoice) return;
-
-    try {
-      const today = new Date().toISOString().split("T")[0];
-      await axiosClient.post("/fees/payments", {
-        invoice_id: selectedInvoice.id,
-        amount_paid: Number(payAmount),
-        payment_method: paymentMethod,
-        payment_date: today,
-      });
-
-      alert(
-        `Payment recorded for ${selectedInvoice.billing_month} (${selectedInvoice.fee_type})!`
-      );
-      setSelectedInvoice(null);
-      fetchInvoices();
-    } catch (err) {
-      alert(err.response?.data?.message || "Failed to record payment");
-    }
-  };
-
-  // নির্দিষ্ট স্টুডেন্টের January–December ১২ মাসের হিসাব খোলার ফাংশন
-  const openStudentLedger = async (student) => {
-    setLedgerStudent(student);
-    try {
-      // সব ফিল্টার ছাড়া ওই স্টুডেন্টের সম্পূর্ণ বছরের ইনভয়েসগুলো লোড করা
-      const res = await axiosClient.get(
-        `/fees/invoices?search=${encodeURIComponent(student.admission_no || student.user?.name || "")}`
-      );
-      const allForStudent = (res.data?.data || []).filter(
-        (i) => Number(i.student_id) === Number(student.id)
-      );
-      setLedgerStudent({ ...student, allInvoices: allForStudent });
-      setSelectedMultiIds(
-        allForStudent.filter((i) => i.status !== "PAID").map((i) => i.id)
-      );
-    } catch {
-      const fallback = invoices.filter((i) => Number(i.student_id) === Number(student.id));
-      setLedgerStudent({ ...student, allInvoices: fallback });
-      setSelectedMultiIds(
-        fallback.filter((i) => i.status !== "PAID").map((i) => i.id)
-      );
-    }
-  };
-
-  // একাধিক বকেয়া মাস একসাথে পরিশোধ করা
-  const handleMultiMonthPay = async () => {
-    if (selectedMultiIds.length === 0) {
-      alert("Please select at least one due invoice to pay!");
-      return;
-    }
-    setMultiPaying(true);
-    const today = new Date().toISOString().split("T")[0];
-    const sourceList = ledgerStudent?.allInvoices || invoices;
-
-    try {
-      for (const invId of selectedMultiIds) {
-        const invObj = sourceList.find((i) => i.id === invId);
-        if (!invObj) continue;
-        const due = Number(
-          invObj.due_amount ?? Number(invObj.total_amount) - Number(invObj.paid_amount)
-        );
-        if (due <= 0) continue;
-
-        await axiosClient.post("/fees/payments", {
-          invoice_id: invId,
-          amount_paid: due,
-          payment_method: multiMethod,
-          payment_date: today,
-        });
+      // স্টুডেন্ট পোর্টালের জন্য নিজের ইনভয়েসগুলোর ওপর ক্লায়েন্ট-সাইড ফিল্টার প্রয়োগ
+      if (isStudent) {
+        if (statusFilter) {
+          list = list.filter((i) => i.status === statusFilter);
+        }
+        if (monthFilter) {
+          list = list.filter(
+            (i) =>
+              (i.billing_month || "").toLowerCase() === monthFilter.toLowerCase() ||
+              (i.title || "").toLowerCase().includes(monthFilter.toLowerCase())
+          );
+        }
+        if (feeTypeFilter) {
+          list = list.filter(
+            (i) =>
+              (i.fee_type || "").toLowerCase() === feeTypeFilter.toLowerCase() ||
+              (i.title || "").toLowerCase().includes(feeTypeFilter.toLowerCase())
+          );
+        }
       }
 
-      alert(`Successfully settled ${selectedMultiIds.length} due invoice(s)!`);
-      setLedgerStudent(null);
-      fetchInvoices();
+      setInvoices(list);
     } catch (err) {
-      alert(err.response?.data?.message || "Failed to process multi-month payment");
+      console.error(err);
     } finally {
-      setMultiPaying(false);
+      setLoading(false);
     }
   };
 
   const handleGenerateInvoices = async (e) => {
     e.preventDefault();
     try {
-      const res = await axiosClient.post("/fees/invoices/generate", {
+      await axiosClient.post("/fees/invoices/generate", {
         class_id: Number(genForm.class_id),
         fee_type: genForm.fee_type,
         billing_month: genForm.billing_month,
         amount: Number(genForm.amount),
         due_date: genForm.due_date,
       });
-      alert(res.data?.message || "Invoices generated successfully!");
+      alert("Class invoices generated!");
       setIsGenerateOpen(false);
       fetchInvoices();
     } catch (err) {
@@ -206,88 +134,188 @@ export default function Fees() {
     }
   };
 
-  const ledgerInvoices = ledgerStudent?.allInvoices || [];
+  const handleRecordPayment = async (e) => {
+    e.preventDefault();
+    if (!selectedInvoice) return;
+    try {
+      await axiosClient.post("/fees/payments", {
+        invoice_id: selectedInvoice.id,
+        amount: Number(payAmount),
+        payment_method: paymentMethod,
+      });
+      alert("Payment recorded successfully!");
+      setSelectedInvoice(null);
+      fetchInvoices();
+    } catch (err) {
+      alert(err.response?.data?.message || "Payment failed");
+    }
+  };
 
-  const selectedMultiTotal = ledgerInvoices
-    .filter((i) => selectedMultiIds.includes(i.id))
-    .reduce((sum, i) => sum + Number(i.due_amount ?? 0), 0);
+  const openStudentLedger = async (studentObj) => {
+    if (!studentObj?.id) return;
+    try {
+      const res = await axiosClient.get(
+        `/fees/invoices?search=${encodeURIComponent(studentObj.admission_no || "")}`
+      );
+      const studentInvoices = (res.data?.data || []).filter(
+        (i) => Number(i.student_id) === Number(studentObj.id)
+      );
+      const unpaidIds = studentInvoices
+        .filter(
+          (i) =>
+            Number(i.due_amount ?? Number(i.total_amount || 0) - Number(i.paid_amount || 0)) > 0
+        )
+        .map((i) => i.id);
+      setLedgerStudent({ student: studentObj, invoices: studentInvoices });
+      setSelectedMultiIds(unpaidIds);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleMultiPay = async () => {
+    if (!ledgerStudent || selectedMultiIds.length === 0) return;
+    setMultiPaying(true);
+    try {
+      for (const invId of selectedMultiIds) {
+        const inv = ledgerStudent.invoices.find((i) => i.id === invId);
+        if (!inv) continue;
+        const due = Number(
+          inv.due_amount ?? Number(inv.total_amount || 0) - Number(inv.paid_amount || 0)
+        );
+        if (due > 0) {
+          await axiosClient.post("/fees/payments", {
+            invoice_id: inv.id,
+            amount: due,
+            payment_method: multiMethod,
+          });
+        }
+      }
+      alert("Selected invoices paid & cleared!");
+      setLedgerStudent(null);
+      fetchInvoices();
+    } catch (err) {
+      alert(err.response?.data?.message || "Multi-payment failed");
+    } finally {
+      setMultiPaying(false);
+    }
+  };
+
+  const resetFilters = () => {
+    setSearch("");
+    setSelectedClass("");
+    setFeeTypeFilter("");
+    setStatusFilter("");
+    setMonthFilter("");
+  };
+
+  const totalBilled = invoices.reduce(
+    (s, i) => s + Number(i.total_amount ?? i.amount ?? 0),
+    0
+  );
+  const totalPaid = invoices.reduce((s, i) => s + Number(i.paid_amount ?? 0), 0);
+  const totalDue = invoices.reduce((s, i) => {
+    const amt = Number(i.total_amount ?? i.amount ?? 0);
+    const paid = Number(i.paid_amount ?? 0);
+    return s + Number(i.due_amount ?? Math.max(0, amt - paid));
+  }, 0);
 
   return (
     <div className="p-8 bg-slate-50 min-h-screen">
-      {/* Header */}
       <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">
-            Fee & Invoicing Management
+            {isStudent
+              ? "My Tuition Fee Ledger & Payment Status (2026)"
+              : "Fee Collection & Student Invoices (2026)"}
           </h1>
           <p className="text-sm text-slate-500">
-            January–December monthly tracking, fee categories & multi-month due clearance ({invoices.length} records)
+            {isStudent
+              ? "Filter your personal invoices by fee category, month or payment status"
+              : "Click any student name to open their full 2026 Ledger & Multi-Month Bulk Payment"}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {(search || statusFilter || selectedClass || monthFilter || feeTypeFilter) && (
-            <button
-              onClick={resetFilters}
-              className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold px-3.5 py-2.5 rounded-xl text-xs flex items-center gap-1.5 transition"
-            >
-              <RotateCcw size={14} /> Reset Filters
-            </button>
-          )}
+        {canManage && (
           <button
             onClick={() => setIsGenerateOpen(true)}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 transition text-sm"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 shadow-xs"
           >
-            <Plus size={18} /> Generate Invoices
+            <Plus size={18} /> Generate Class Invoice
           </button>
+        )}
+      </div>
+
+      {/* Summary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div className="text-xs font-bold text-slate-400 uppercase">
+            {isStudent ? "My Billed Amount (Filtered)" : "Total Invoiced"}
+          </div>
+          <div className="text-2xl font-extrabold text-slate-800 mt-1">
+            ৳ {totalBilled.toLocaleString()}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div className="text-xs font-bold text-slate-400 uppercase">Total Paid</div>
+          <div className="text-2xl font-extrabold text-emerald-600 mt-1">
+            ৳ {totalPaid.toLocaleString()}
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div className="text-xs font-bold text-slate-400 uppercase">Remaining Due</div>
+          <div
+            className={`text-2xl font-extrabold mt-1 ${
+              totalDue > 0 ? "text-rose-600" : "text-emerald-600"
+            }`}
+          >
+            ৳ {totalDue.toLocaleString()}
+          </div>
         </div>
       </div>
 
-      {/* Search & Filter Bar */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-6">
-        <input
-          type="text"
-          placeholder="Search Name, Roll, Adm No..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="px-3.5 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-        />
+      {/* Filter Bar (Role-adaptive: Student sees Fee Type, Status, Month & Reset; Admin sees Search & Class too) */}
+      <div
+        className={`bg-white p-4 rounded-xl border border-slate-200 shadow-2xs grid grid-cols-1 ${
+          isStudent ? "md:grid-cols-4" : "md:grid-cols-6"
+        } gap-3 mb-6`}
+      >
+        {!isStudent && (
+          <>
+            <input
+              type="text"
+              placeholder="Search Name, Roll, Adm No..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="border p-2 rounded-lg text-sm"
+            />
 
-        <select
-          value={selectedClass}
-          onChange={(e) => setSelectedClass(e.target.value)}
-          className="px-3.5 py-2 border rounded-lg text-sm"
-        >
-          <option value="">All Classes</option>
-          {classes.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={monthFilter}
-          onChange={(e) => setMonthFilter(e.target.value)}
-          className="px-3.5 py-2 border rounded-lg text-sm font-medium text-slate-700"
-        >
-          <option value="">All Months (Jan–Dec)</option>
-          {MONTHS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
+            <select
+              value={selectedClass}
+              onChange={(e) => setSelectedClass(e.target.value)}
+              className="border p-2 rounded-lg text-sm font-semibold"
+            >
+              <option value="">All Classes</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
 
         <select
           value={feeTypeFilter}
           onChange={(e) => setFeeTypeFilter(e.target.value)}
-          className="px-3.5 py-2 border rounded-lg text-sm font-medium text-slate-700"
+          className="border p-2 rounded-lg text-sm font-semibold"
         >
           <option value="">All Fee Types</option>
-          {FEE_TYPES.map((ft) => (
-            <option key={ft.label} value={ft.label}>
-              {ft.label}
+          {FEE_TYPES.map((f) => (
+            <option key={f.label} value={f.label}>
+              {f.label}
             </option>
           ))}
         </select>
@@ -295,380 +323,311 @@ export default function Fees() {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3.5 py-2 border rounded-lg text-sm"
+          className="border p-2 rounded-lg text-sm font-semibold"
         >
-          <option value="">All Status (Paid & Due)</option>
-          <option value="UNPAID">Unpaid (Due Only)</option>
-          <option value="PARTIAL">Partial</option>
-          <option value="PAID">Paid Only</option>
+          <option value="">All Statuses</option>
+          <option value="PAID">PAID</option>
+          <option value="PARTIAL">PARTIAL</option>
+          <option value="UNPAID">UNPAID</option>
         </select>
+
+        <select
+          value={monthFilter}
+          onChange={(e) => setMonthFilter(e.target.value)}
+          className="border p-2 rounded-lg text-sm font-semibold"
+        >
+          <option value="">All Months</option>
+          {MONTHS.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          onClick={resetFilters}
+          className="border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 py-2"
+        >
+          <RotateCcw size={13} /> Reset Filters
+        </button>
       </div>
 
       {/* Invoices Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-xs uppercase tracking-wider">
-                <th className="p-4">Invoice No</th>
-                <th className="p-4">Student Details</th>
-                <th className="p-4">Class & Roll</th>
-                <th className="p-4">Billing Month</th>
-                <th className="p-4">Fee Category</th>
-                <th className="p-4">Total (৳)</th>
-                <th className="p-4">Paid (৳)</th>
-                <th className="p-4">Due (৳)</th>
-                <th className="p-4">Status</th>
-                <th className="p-4 text-right">Actions</th>
+      <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-xs uppercase">
+              <th className="p-4">Invoice No</th>
+              {!isStudent && <th className="p-4">Student & Class (Click for Ledger)</th>}
+              <th className="p-4">Fee Category / Month</th>
+              <th className="p-4">Due Date</th>
+              <th className="p-4 text-right">Amount</th>
+              <th className="p-4 text-right">Paid</th>
+              <th className="p-4 text-right">Due</th>
+              <th className="p-4 text-center">Status</th>
+              {canManage && <th className="p-4 text-right">Action</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {loading ? (
+              <tr>
+                <td colSpan="9" className="p-8 text-center text-slate-400">
+                  Loading fee records...
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan="10" className="text-center p-6 text-slate-500">
-                    Loading invoices...
-                  </td>
-                </tr>
-              ) : invoices.length === 0 ? (
-                <tr>
-                  <td colSpan="10" className="text-center p-6 text-slate-400">
-                    No invoices found for the selected filter.
-                  </td>
-                </tr>
-              ) : (
-                invoices.map((inv) => {
-                  const student = inv.student || {};
-                  const paid = Number(inv.paid_amount ?? 0);
-                  const due = Number(inv.due_amount ?? 0);
-                  const total = Number(inv.total_amount ?? paid + due);
-                  const monthLabel = inv.billing_month || "January";
-                  const feeTypeLabel = inv.fee_type || "Monthly Tuition Fee";
+            ) : invoices.length === 0 ? (
+              <tr>
+                <td colSpan="9" className="p-8 text-center text-slate-400">
+                  No fee invoices match the selected filter.
+                </td>
+              </tr>
+            ) : (
+              invoices.map((inv) => {
+                const amt = Number(inv.total_amount ?? inv.amount ?? 0);
+                const paid = Number(inv.paid_amount ?? 0);
+                const due = Number(inv.due_amount ?? Math.max(0, amt - paid));
+                const invNo = inv.invoice_no || inv.invoice_number || `INV-${inv.id}`;
+                const desc =
+                  inv.title || `${inv.billing_month || ""} - ${inv.fee_type || "Academic Fee"}`;
 
-                  return (
-                    <tr key={inv.id} className="hover:bg-slate-50 transition">
-                      <td className="p-4 font-mono text-xs text-blue-600 font-semibold">
-                        {inv.invoice_number || `INV-${inv.id}`}
-                      </td>
-
+                return (
+                  <tr key={inv.id} className="hover:bg-slate-50">
+                    <td className="p-4 font-mono font-bold text-slate-700">{invNo}</td>
+                    {!isStudent && (
                       <td className="p-4">
                         <button
-                          onClick={() => openStudentLedger({ id: inv.student_id, ...student })}
-                          className="font-semibold text-slate-800 hover:text-indigo-600 text-left underline decoration-dotted underline-offset-4"
-                          title="Click to view January–December 12-Month Fee Ledger"
+                          type="button"
+                          onClick={() => openStudentLedger(inv.student)}
+                          className="text-left group"
                         >
-                          {student.user?.name || `Student #${inv.student_id}`}
+                          <div className="font-bold text-blue-700 group-hover:underline">
+                            {inv.student?.user?.name}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {inv.student?.class?.name} ({inv.student?.section?.name}) • Roll #
+                            {inv.student?.roll_no} • Adm: {inv.student?.admission_no}
+                          </div>
                         </button>
-                        <div className="text-xs text-slate-400 font-mono">
-                          Adm: {student.admission_no || "N/A"}
-                        </div>
                       </td>
-
-                      <td className="p-4">
-                        <span className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded text-xs font-semibold mr-1">
-                          {student.class?.name || `Class ${student.class_id || "-"}`}
-                        </span>
-                        <div className="text-xs text-slate-500 mt-1">
-                          Roll: <span className="font-bold">{student.roll_no || "-"}</span>
-                        </div>
-                      </td>
-
-                      <td className="p-4">
-                        <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-md text-xs font-bold">
-                          <Calendar size={12} /> {monthLabel}
-                        </span>
-                      </td>
-
-                      <td className="p-4">
-                        <span
-                          className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
-                            feeTypeLabel.includes("Exam")
-                              ? "bg-amber-50 text-amber-800 border border-amber-200"
-                              : feeTypeLabel.includes("Admission")
-                              ? "bg-purple-50 text-purple-800 border border-purple-200"
-                              : feeTypeLabel.includes("Library")
-                              ? "bg-cyan-50 text-cyan-800 border border-cyan-200"
-                              : "bg-slate-100 text-slate-700"
-                          }`}
-                        >
-                          {feeTypeLabel}
-                        </span>
-                      </td>
-
-                      <td className="p-4 font-semibold text-slate-800">{total}</td>
-                      <td className="p-4 text-emerald-600 font-semibold">{paid}</td>
-                      <td className="p-4 text-rose-600 font-bold">{due}</td>
-
-                      <td className="p-4">
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                            inv.status === "PAID"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : inv.status === "PARTIAL"
-                              ? "bg-amber-100 text-amber-700"
-                              : "bg-rose-100 text-rose-700"
-                          }`}
-                        >
-                          {inv.status}
-                        </span>
-                      </td>
-
-                      <td className="p-4 text-right whitespace-nowrap space-x-2">
-                        <button
-                          onClick={() => openStudentLedger({ id: inv.student_id, ...student })}
-                          className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold px-2.5 py-1.5 rounded transition"
-                        >
-                          12-Mo Ledger
-                        </button>
-
-                        {inv.status !== "PAID" && (
+                    )}
+                    <td className="p-4 font-semibold text-slate-800">{desc}</td>
+                    <td className="p-4 font-mono text-xs text-slate-600">{inv.due_date}</td>
+                    <td className="p-4 text-right font-bold">৳ {amt.toLocaleString()}</td>
+                    <td className="p-4 text-right font-semibold text-emerald-600">
+                      ৳ {paid.toLocaleString()}
+                    </td>
+                    <td className="p-4 text-right font-bold text-rose-600">
+                      ৳ {due.toLocaleString()}
+                    </td>
+                    <td className="p-4 text-center">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                          inv.status === "PAID"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : inv.status === "PARTIAL"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {inv.status === "PAID" ? (
+                          <CheckCircle2 size={12} />
+                        ) : inv.status === "PARTIAL" ? (
+                          <Clock size={12} />
+                        ) : (
+                          <AlertCircle size={12} />
+                        )}
+                        {inv.status}
+                      </span>
+                    </td>
+                    {canManage && (
+                      <td className="p-4 text-right">
+                        {due > 0 ? (
                           <button
-                            onClick={() => openPaymentModal(inv)}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded transition"
+                            onClick={() => {
+                              setSelectedInvoice(inv);
+                              setPayAmount(String(due));
+                            }}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1"
                           >
-                            Pay
+                            <CreditCard size={13} /> Collect
                           </button>
+                        ) : (
+                          <span className="text-xs font-bold text-emerald-600">Cleared</span>
                         )}
                       </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
       </div>
 
-      {/* 12-MONTH STUDENT LEDGER & MULTI-MONTH DUE PAYMENT MODAL */}
-      {ledgerStudent && (
+      {/* 12-MONTH STUDENT LEDGER & BULK PAYMENT MODAL */}
+      {ledgerStudent && canManage && (
         <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs flex justify-center items-center z-50 p-4"
+          className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50"
           onClick={() => setLedgerStudent(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6"
+            className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-between items-start border-b pb-4 mb-5">
+            <div className="flex justify-between items-start border-b pb-4 mb-4">
               <div>
-                <span className="bg-indigo-100 text-indigo-800 text-xs font-bold px-2.5 py-0.5 rounded">
-                  JANUARY – DECEMBER FEE LEDGER
-                </span>
-                <h2 className="text-xl font-bold text-slate-900 mt-1.5">
-                  {ledgerStudent.user?.name || `Student #${ledgerStudent.id}`}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Class: <strong>{ledgerStudent.class?.name || ledgerStudent.class_id}</strong> • Roll:{" "}
-                  <strong>{ledgerStudent.roll_no}</strong> • Adm No:{" "}
-                  <strong className="font-mono">{ledgerStudent.admission_no}</strong>
+                <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  <Calendar className="text-blue-600" size={20} />
+                  {ledgerStudent.student?.user?.name} — 2026 Fee Ledger
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Admission No: <strong>{ledgerStudent.student?.admission_no}</strong> • Roll #
+                  {ledgerStudent.student?.roll_no}
                 </p>
               </div>
               <button
                 onClick={() => setLedgerStudent(null)}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                className="text-xs bg-slate-100 px-3 py-1.5 rounded-lg font-bold"
               >
                 ✕ Close
               </button>
             </div>
 
-            {/* 12 Months Visual Status Grid */}
-            <div className="mb-6">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-                Yearly Monthly Tuition Status (Jan – Dec)
-              </h4>
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
-                {MONTHS.map((m) => {
-                  const monthInvs = ledgerInvoices.filter(
-                    (i) => i.billing_month === m && i.fee_type === "Monthly Tuition Fee"
-                  );
-                  const hasPaid = monthInvs.some((i) => i.status === "PAID");
-                  const hasDue = monthInvs.some((i) => i.status !== "PAID");
-
-                  return (
-                    <div
-                      key={m}
-                      className={`p-2.5 rounded-xl border text-center ${
-                        hasDue
-                          ? "bg-rose-50 border-rose-200 text-rose-800"
-                          : hasPaid
-                          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                          : "bg-slate-50 border-slate-200 text-slate-400"
-                      }`}
-                    >
-                      <div className="text-xs font-bold">{m.slice(0, 3)}</div>
-                      <div className="text-[10px] font-semibold mt-1 flex items-center justify-center gap-1">
-                        {hasDue ? (
-                          <>
-                            <AlertCircle size={11} /> DUE
-                          </>
-                        ) : hasPaid ? (
-                          <>
-                            <CheckCircle2 size={11} /> PAID
-                          </>
-                        ) : (
-                          <>
-                            <Clock size={11} /> N/A
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+            <div className="overflow-x-auto border rounded-xl mb-4">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-100 border-b">
+                  <tr>
+                    <th className="p-3">Select</th>
+                    <th className="p-3">Invoice</th>
+                    <th className="p-3">Fee Title</th>
+                    <th className="p-3 text-right">Amount</th>
+                    <th className="p-3 text-right">Due</th>
+                    <th className="p-3 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {ledgerStudent.invoices.map((inv) => {
+                    const due = Number(
+                      inv.due_amount ??
+                        Number(inv.total_amount || 0) - Number(inv.paid_amount || 0)
+                    );
+                    return (
+                      <tr key={inv.id}>
+                        <td className="p-3">
+                          {due > 0 && (
+                            <input
+                              type="checkbox"
+                              checked={selectedMultiIds.includes(inv.id)}
+                              onChange={(e) => {
+                                if (e.target.checked)
+                                  setSelectedMultiIds([...selectedMultiIds, inv.id]);
+                                else
+                                  setSelectedMultiIds(
+                                    selectedMultiIds.filter((id) => id !== inv.id)
+                                  );
+                              }}
+                            />
+                          )}
+                        </td>
+                        <td className="p-3 font-mono font-bold">{inv.invoice_no}</td>
+                        <td className="p-3 font-semibold">{inv.title}</td>
+                        <td className="p-3 text-right">
+                          ৳ {Number(inv.total_amount || 0).toLocaleString()}
+                        </td>
+                        <td className="p-3 text-right font-bold text-rose-600">
+                          ৳ {due.toLocaleString()}
+                        </td>
+                        <td className="p-3 text-center font-bold">{inv.status}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
 
-            {/* All Invoices List with Multi-Select Checkboxes */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-                All Yearly Fee Records & Multi-Month Due Selection
-              </h4>
-              <div className="border rounded-xl overflow-hidden mb-5">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-100 text-xs text-slate-600">
-                    <tr>
-                      <th className="p-3 w-10">Pay</th>
-                      <th className="p-3">Month</th>
-                      <th className="p-3">Fee Category</th>
-                      <th className="p-3">Amount (৳)</th>
-                      <th className="p-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {ledgerInvoices.map((inv) => {
-                      const isUnpaid = inv.status !== "PAID";
-                      return (
-                        <tr key={inv.id} className="hover:bg-slate-50">
-                          <td className="p-3">
-                            {isUnpaid && (
-                              <input
-                                type="checkbox"
-                                checked={selectedMultiIds.includes(inv.id)}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setSelectedMultiIds([...selectedMultiIds, inv.id]);
-                                  } else {
-                                    setSelectedMultiIds(
-                                      selectedMultiIds.filter((id) => id !== inv.id)
-                                    );
-                                  }
-                                }}
-                                className="w-4 h-4 accent-emerald-600"
-                              />
-                            )}
-                          </td>
-                          <td className="p-3 font-bold text-indigo-700">{inv.billing_month}</td>
-                          <td className="p-3 text-slate-700">{inv.fee_type}</td>
-                          <td className="p-3 font-semibold text-slate-800">{inv.total_amount}</td>
-                          <td className="p-3">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                                inv.status === "PAID"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-rose-100 text-rose-700"
-                              }`}
-                            >
-                              {inv.status}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Multi-Month Payment Action Bar */}
-              {selectedMultiIds.length > 0 && (
-                <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-xl flex flex-wrap justify-between items-center gap-4">
-                  <div>
-                    <div className="text-xs font-semibold text-emerald-800">
-                      Selected {selectedMultiIds.length} Due Invoice(s)
-                    </div>
-                    <div className="text-lg font-bold text-emerald-950">
-                      Total Payable: ৳ {selectedMultiTotal}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <select
-                      value={multiMethod}
-                      onChange={(e) => setMultiMethod(e.target.value)}
-                      className="border border-emerald-300 bg-white px-3 py-2 rounded-lg text-sm"
-                    >
-                      <option value="CASH">Cash</option>
-                      <option value="BKASH">bKash</option>
-                      <option value="BANK">Bank Transfer</option>
-                    </select>
-
-                    <button
-                      onClick={handleMultiMonthPay}
-                      disabled={multiPaying}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 shadow-sm transition"
-                    >
-                      <CreditCard size={16} />
-                      {multiPaying ? "Processing..." : "Pay Selected Dues"}
-                    </button>
-                  </div>
+            {selectedMultiIds.length > 0 && (
+              <div className="flex flex-wrap justify-between items-center gap-3 bg-emerald-50 p-4 rounded-xl border border-emerald-200">
+                <div className="text-xs font-bold text-emerald-900">
+                  Selected {selectedMultiIds.length} unpaid invoice(s) for bulk clearance
                 </div>
-              )}
-            </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={multiMethod}
+                    onChange={(e) => setMultiMethod(e.target.value)}
+                    className="border p-2 rounded-lg text-xs font-bold bg-white"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="BKASH">bKash</option>
+                    <option value="BANK">Bank</option>
+                  </select>
+                  <button
+                    onClick={handleMultiPay}
+                    disabled={multiPaying}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-xs font-bold"
+                  >
+                    {multiPaying ? "Processing..." : "Pay Selected Invoices"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Single Invoice Payment Modal */}
-      {selectedInvoice && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6">
-            <h2 className="text-lg font-bold text-slate-800 mb-1">
-              Record Fee Payment
-            </h2>
+      {/* Collect Payment Modal */}
+      {selectedInvoice && canManage && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+          onClick={() => setSelectedInvoice(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-slate-800 mb-1">Record Fee Payment</h3>
             <p className="text-xs text-slate-500 mb-4">
-              Student: <strong>{selectedInvoice.student?.user?.name}</strong> •{" "}
-              <span className="text-indigo-700 font-bold">
-                {selectedInvoice.billing_month} ({selectedInvoice.fee_type})
-              </span>
+              Invoice:{" "}
+              <strong>{selectedInvoice.invoice_no || selectedInvoice.invoice_number}</strong> •
+              Student: <strong>{selectedInvoice.student?.user?.name}</strong>
             </p>
-
-            <form onSubmit={handleRecordPayment} className="space-y-4">
+            <form onSubmit={handleRecordPayment} className="space-y-4 text-sm">
               <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Amount to Pay (৳)
+                <label className="text-xs font-bold text-slate-600">
+                  Amount to Collect (৳) *
                 </label>
                 <input
                   required
                   type="number"
+                  min="1"
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
-                  className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                  className="w-full border p-2.5 rounded-xl mt-1 font-bold"
                 />
               </div>
-
               <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Payment Method
-                </label>
+                <label className="text-xs font-bold text-slate-600">Payment Method</label>
                 <select
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                  className="w-full border p-2.5 rounded-xl mt-1"
                 >
-                  <option value="CASH">Cash</option>
-                  <option value="BKASH">bKash</option>
+                  <option value="CASH">Cash at Counter</option>
+                  <option value="BKASH">bKash / Mobile Banking</option>
                   <option value="BANK">Bank Transfer</option>
                 </select>
               </div>
-
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setSelectedInvoice(null)}
-                  className="px-4 py-2 border rounded-lg text-sm text-slate-600"
+                  className="px-4 py-2 border rounded-xl text-slate-600 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold"
+                  className="px-5 py-2 bg-emerald-600 text-white rounded-xl font-bold"
                 >
                   Confirm Payment
                 </button>
@@ -678,29 +637,25 @@ export default function Fees() {
         </div>
       )}
 
-      {/* Generate Invoices Modal */}
-      {isGenerateOpen && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex justify-center items-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
-            <h2 className="text-lg font-bold text-slate-800 mb-1">
-              Generate Class Invoices
-            </h2>
-            <p className="text-xs text-slate-500 mb-4">
-              Select Class, Fee Category (Tuition / Exam / Admission), and Billing Month
-            </p>
-
-            <form onSubmit={handleGenerateInvoices} className="space-y-4">
+      {/* Generate Invoice Modal */}
+      {isGenerateOpen && canManage && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+          onClick={() => setIsGenerateOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-slate-800 mb-4">Generate Class Invoices</h3>
+            <form onSubmit={handleGenerateInvoices} className="space-y-4 text-sm">
               <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Select Class *
-                </label>
+                <label className="text-xs font-bold text-slate-600">Select Class *</label>
                 <select
                   required
                   value={genForm.class_id}
-                  onChange={(e) =>
-                    setGenForm({ ...genForm, class_id: e.target.value })
-                  }
-                  className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                  onChange={(e) => setGenForm({ ...genForm, class_id: e.target.value })}
+                  className="w-full border p-2.5 rounded-xl mt-1"
                 >
                   <option value="">Choose Class</option>
                   {classes.map((c) => (
@@ -710,44 +665,34 @@ export default function Fees() {
                   ))}
                 </select>
               </div>
-
               <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Fee Category / Type *
-                </label>
+                <label className="text-xs font-bold text-slate-600">Fee Type</label>
                 <select
-                  required
                   value={genForm.fee_type}
                   onChange={(e) => {
-                    const chosen = FEE_TYPES.find((f) => f.label === e.target.value);
+                    const found = FEE_TYPES.find((f) => f.label === e.target.value);
                     setGenForm({
                       ...genForm,
                       fee_type: e.target.value,
-                      amount: chosen ? chosen.defaultAmount : genForm.amount,
+                      amount: found ? found.defaultAmount : 1500,
                     });
                   }}
-                  className="w-full border p-2.5 rounded-lg mt-1 text-sm font-semibold text-slate-800"
+                  className="w-full border p-2.5 rounded-xl mt-1"
                 >
-                  {FEE_TYPES.map((ft) => (
-                    <option key={ft.label} value={ft.label}>
-                      {ft.label} (৳ {ft.defaultAmount})
+                  {FEE_TYPES.map((f) => (
+                    <option key={f.label} value={f.label}>
+                      {f.label}
                     </option>
                   ))}
                 </select>
               </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">
-                    Billing Month *
-                  </label>
+                  <label className="text-xs font-bold text-slate-600">Billing Month</label>
                   <select
-                    required
                     value={genForm.billing_month}
-                    onChange={(e) =>
-                      setGenForm({ ...genForm, billing_month: e.target.value })
-                    }
-                    className="w-full border p-2.5 rounded-lg mt-1 text-sm font-semibold text-indigo-700"
+                    onChange={(e) => setGenForm({ ...genForm, billing_month: e.target.value })}
+                    className="w-full border p-2.5 rounded-xl mt-1"
                   >
                     {MONTHS.map((m) => (
                       <option key={m} value={m}>
@@ -756,49 +701,28 @@ export default function Fees() {
                     ))}
                   </select>
                 </div>
-
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">
-                    Fee Amount (৳) *
-                  </label>
+                  <label className="text-xs font-bold text-slate-600">Amount (৳)</label>
                   <input
                     required
                     type="number"
                     value={genForm.amount}
-                    onChange={(e) =>
-                      setGenForm({ ...genForm, amount: e.target.value })
-                    }
-                    className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                    onChange={(e) => setGenForm({ ...genForm, amount: e.target.value })}
+                    className="w-full border p-2.5 rounded-xl mt-1"
                   />
                 </div>
               </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-600">
-                  Due Date *
-                </label>
-                <input
-                  required
-                  type="date"
-                  value={genForm.due_date}
-                  onChange={(e) =>
-                    setGenForm({ ...genForm, due_date: e.target.value })
-                  }
-                  className="w-full border p-2.5 rounded-lg mt-1 text-sm"
-                />
-              </div>
-
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsGenerateOpen(false)}
-                  className="px-4 py-2 border rounded-lg text-sm text-slate-600"
+                  className="px-4 py-2 border rounded-xl text-slate-600 font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold"
+                  className="px-5 py-2 bg-blue-600 text-white rounded-xl font-bold"
                 >
                   Generate Invoices
                 </button>
