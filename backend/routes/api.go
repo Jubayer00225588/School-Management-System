@@ -528,6 +528,40 @@ func SetupRoutes(
 				exams.POST("/schedule", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), examCtrl.CreateSchedule)
 				exams.POST("/marks", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin, models.RoleTeacher), examCtrl.SubmitMarks)
 				exams.GET("/:exam_id/students/:student_id/report", examCtrl.GetReportCard)
+				exams.GET("/:exam_id/schedules", func(c *gin.Context) {
+					examID := c.Param("exam_id")
+					classID := c.Query("class_id")
+					type RoutineRow struct {
+						ID          uint    `json:"id"`
+						ExamID      uint    `json:"exam_id"`
+						ClassID     uint    `json:"class_id"`
+						ClassName   string  `json:"class_name"`
+						SubjectID   uint    `json:"subject_id"`
+						SubjectName string  `json:"subject_name"`
+						SubjectCode string  `json:"subject_code"`
+						ExamDate    string  `json:"exam_date"`
+						FullMarks   float64 `json:"full_marks"`
+						PassMarks   float64 `json:"pass_marks"`
+					}
+					var list []RoutineRow
+					q := database.DB.Table("exam_schedules es").
+						Select(`
+							es.id, es.exam_id, es.class_id,
+							COALESCE(c.name, 'Class') AS class_name,
+							es.subject_id,
+							COALESCE(s.name, 'Subject') AS subject_name,
+							COALESCE(s.code, '') AS subject_code,
+							es.exam_date, es.full_marks, es.pass_marks
+						`).
+						Joins("LEFT JOIN classes c ON c.id = es.class_id").
+						Joins("LEFT JOIN subjects s ON s.id = es.subject_id").
+						Where("es.exam_id = ? AND es.deleted_at IS NULL", examID)
+					if classID != "" {
+						q = q.Where("es.class_id = ?", classID)
+					}
+					q.Order("es.class_id ASC, es.exam_date ASC, es.subject_id ASC").Scan(&list)
+					c.JSON(200, gin.H{"status": "success", "data": list})
+				})
 			}
 
 			// =========================================================================
@@ -931,7 +965,7 @@ func SetupRoutes(
 			{
 				notices.GET("", func(c *gin.Context) {
 					var list []NoticeRecord
-					if err := database.DB.Where("deleted_at IS NULL").Order("is_pinned DESC, id ASC").Find(&list).Error; err != nil {
+					if err := database.DB.Where("deleted_at IS NULL").Order("is_pinned DESC, published_date DESC, id DESC").Find(&list).Error; err != nil {
 						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
 						return
 					}
@@ -1042,6 +1076,188 @@ func SetupRoutes(
 			// =========================================================================
 			// FULL LIBRARY MANAGEMENT SYSTEM (Catalog, Issue, Student Self-Borrow, Fines)
 			// =========================================================================
+			
+			// =========================================================================
+			// MASTER CLASS SCHEDULE & TEACHER ROUTINE SYSTEM
+			// =========================================================================
+			routines := protected.Group("/routines")
+			{
+				// 1. Get Routine Slots (Filter by class_id + section_id OR teacher_id)
+				routines.GET("", func(c *gin.Context) {
+					classID := c.Query("class_id")
+					sectionID := c.Query("section_id")
+					teacherID := c.Query("teacher_id")
+
+					type RoutineSlot struct {
+						ID          uint   `json:"id"`
+						ClassID     uint   `json:"class_id"`
+						ClassName   string `json:"class_name"`
+						SectionID   uint   `json:"section_id"`
+						SectionName string `json:"section_name"`
+						DayOfWeek   string `json:"day_of_week"`
+						PeriodNo    int    `json:"period_no"`
+						StartTime   string `json:"start_time"`
+						EndTime     string `json:"end_time"`
+						SubjectID   uint   `json:"subject_id"`
+						SubjectName string `json:"subject_name"`
+						SubjectCode string `json:"subject_code"`
+						TeacherID   uint   `json:"teacher_id"`
+						TeacherName string `json:"teacher_name"`
+						Designation string `json:"designation"`
+						RoomNo      string `json:"room_no"`
+					}
+
+					var list []RoutineSlot
+					q := database.DB.Table("class_routines cr").
+						Select(`
+							cr.id, cr.class_id, COALESCE(c.name, 'Class') AS class_name,
+							cr.section_id, COALESCE(sec.name, 'Section') AS section_name,
+							cr.day_of_week, cr.period_no, cr.start_time, cr.end_time,
+							cr.subject_id, COALESCE(sub.name, 'Subject') AS subject_name, COALESCE(sub.code, '') AS subject_code,
+							cr.teacher_id, COALESCE(u.name, 'Teacher') AS teacher_name, COALESCE(t.designation, '') AS designation,
+							cr.room_no
+						`).
+						Joins("LEFT JOIN classes c ON c.id = cr.class_id").
+						Joins("LEFT JOIN sections sec ON sec.id = cr.section_id").
+						Joins("LEFT JOIN subjects sub ON sub.id = cr.subject_id").
+						Joins("LEFT JOIN teachers t ON t.id = cr.teacher_id").
+						Joins("LEFT JOIN users u ON u.id = t.user_id")
+
+					if classID != "" {
+						q = q.Where("cr.class_id = ?", classID)
+					}
+					if sectionID != "" {
+						q = q.Where("cr.section_id = ?", sectionID)
+					}
+					if teacherID != "" {
+						q = q.Where("cr.teacher_id = ?", teacherID)
+					}
+
+					if err := q.Order("cr.period_no ASC, cr.class_id ASC, cr.section_id ASC").Scan(&list).Error; err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": list})
+				})
+
+				// 2. Get All Subjects
+				routines.GET("/subjects", func(c *gin.Context) {
+					type Sub struct {
+						ID   uint   `json:"id"`
+						Code string `json:"code"`
+						Name string `json:"name"`
+					}
+					var subs []Sub
+					database.DB.Table("subjects").Where("deleted_at IS NULL").Order("id ASC").Scan(&subs)
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": subs})
+				})
+
+				// 3. Teacher Workload Summary
+				routines.GET("/teacher-workload", func(c *gin.Context) {
+					type TeacherLoad struct {
+						TeacherID      uint   `json:"teacher_id"`
+						TeacherName    string `json:"teacher_name"`
+						Designation    string `json:"designation"`
+						Specialization string `json:"specialization"`
+						TotalPeriods   int    `json:"total_periods"`
+						ClassesTaught  string `json:"classes_taught"`
+						SubjectsTaught string `json:"subjects_taught"`
+					}
+					var loads []TeacherLoad
+					database.DB.Table("teachers t").
+						Select(`
+							t.id AS teacher_id,
+							u.name AS teacher_name,
+							t.designation,
+							t.specialization,
+							COUNT(cr.id) AS total_periods,
+							COALESCE(STRING_AGG(DISTINCT c.name || ' (' || sec.name || ')', ', '), 'None') AS classes_taught,
+							COALESCE(STRING_AGG(DISTINCT sub.name, ', '), 'None') AS subjects_taught
+						`).
+						Joins("JOIN users u ON u.id = t.user_id").
+						Joins("LEFT JOIN class_routines cr ON cr.teacher_id = t.id").
+						Joins("LEFT JOIN classes c ON c.id = cr.class_id").
+						Joins("LEFT JOIN sections sec ON sec.id = cr.section_id").
+						Joins("LEFT JOIN subjects sub ON sub.id = cr.subject_id").
+						Where("UPPER(COALESCE(t.status, 'ACTIVE')) = 'ACTIVE'").
+						Group("t.id, u.name, t.designation, t.specialization").
+						Order("t.id ASC").
+						Scan(&loads)
+					c.JSON(http.StatusOK, gin.H{"status": "success", "data": loads})
+				})
+
+				// 4. Assign / Update Period Slot (With Automatic Teacher Clash Detection)
+				routines.POST("", middleware.RoleMiddleware(models.RoleSuperAdmin, models.RoleAdmin), func(c *gin.Context) {
+					var req struct {
+						ClassID   uint   `json:"class_id" binding:"required"`
+						SectionID uint   `json:"section_id" binding:"required"`
+						DayOfWeek string `json:"day_of_week" binding:"required"`
+						PeriodNo  int    `json:"period_no" binding:"required"`
+						SubjectID uint   `json:"subject_id" binding:"required"`
+						TeacherID uint   `json:"teacher_id" binding:"required"`
+						RoomNo    string `json:"room_no"`
+					}
+					if err := c.ShouldBindJSON(&req); err != nil {
+						c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					// Check if teacher is ACTIVE (not ON LEAVE / TC)
+					var tStatus string
+					database.DB.Table("teachers").Select("COALESCE(status, 'ACTIVE')").Where("id = ?", req.TeacherID).Scan(&tStatus)
+					if tStatus != "ACTIVE" {
+						c.JSON(http.StatusBadRequest, gin.H{
+							"status":  "error",
+							"message": fmt.Sprintf("Cannot assign class! Selected teacher is currently marked as %s.", tStatus),
+						})
+						return
+					}
+
+					// Check if teacher is already booked in another class at the exact same Day & Period
+					var conflictClass string
+					database.DB.Table("class_routines cr").
+						Select("c.name || ' (' || sec.name || ')'").
+						Joins("JOIN classes c ON c.id = cr.class_id").
+						Joins("JOIN sections sec ON sec.id = cr.section_id").
+						Where("cr.teacher_id = ? AND cr.day_of_week = ? AND cr.period_no = ? AND NOT (cr.class_id = ? AND cr.section_id = ?)",
+							req.TeacherID, req.DayOfWeek, req.PeriodNo, req.ClassID, req.SectionID).
+						Scan(&conflictClass)
+
+					if conflictClass != "" {
+						c.JSON(http.StatusConflict, gin.H{
+							"status":  "error",
+							"message": fmt.Sprintf("Schedule Clash! Selected teacher is already taking %s on %s Period #%d.", conflictClass, req.DayOfWeek, req.PeriodNo),
+						})
+						return
+					}
+
+					pStarts := map[int]string{1: "09:00 AM", 2: "09:45 AM", 3: "10:30 AM", 4: "11:45 AM", 5: "12:30 PM", 6: "01:15 PM"}
+					pEnds := map[int]string{1: "09:45 AM", 2: "10:30 AM", 3: "11:15 AM", 4: "12:30 PM", 5: "01:15 PM", 6: "02:00 PM"}
+					st := pStarts[req.PeriodNo]
+					et := pEnds[req.PeriodNo]
+					if st == "" {
+						st = "09:00 AM"
+						et = "09:45 AM"
+					}
+					room := req.RoomNo
+					if room == "" {
+						room = fmt.Sprintf("Room %d01", req.ClassID)
+					}
+
+					if err := database.DB.Exec(`
+						INSERT INTO class_routines (class_id, section_id, day_of_week, period_no, start_time, end_time, subject_id, teacher_id, room_no, created_at, updated_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+						ON CONFLICT (class_id, section_id, day_of_week, period_no)
+						DO UPDATE SET subject_id = EXCLUDED.subject_id, teacher_id = EXCLUDED.teacher_id, room_no = EXCLUDED.room_no, updated_at = NOW()
+					`, req.ClassID, req.SectionID, req.DayOfWeek, req.PeriodNo, st, et, req.SubjectID, req.TeacherID, room).Error; err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+						return
+					}
+
+					c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Class routine slot saved successfully!"})
+				})
+			}
+
 			library := protected.Group("/library")
 			{
 				library.GET("/categories", func(c *gin.Context) {

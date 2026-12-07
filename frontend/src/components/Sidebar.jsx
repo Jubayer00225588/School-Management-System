@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   Users,
   CalendarCheck,
+  CalendarDays,
   FileSpreadsheet,
   BookOpen,
   DollarSign,
@@ -44,6 +45,12 @@ export default function Sidebar() {
       path: "/attendance",
       icon: CalendarCheck,
       roles: ["SUPER_ADMIN", "ADMIN", "TEACHER"],
+    },
+    {
+      name: "Class Routine",
+      path: "/routines",
+      icon: CalendarDays,
+      roles: ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"],
     },
     {
       name: "Exams & Results",
@@ -96,7 +103,7 @@ export default function Sidebar() {
   );
 
   return (
-    <aside className="w-64 bg-slate-900 text-slate-300 min-h-screen flex flex-col justify-between shrink-0">
+    <aside className="w-64 bg-slate-900 text-slate-300 min-h-screen flex flex-col justify-between shrink-0 print:hidden">
       <div>
         <div className="p-6 border-b border-slate-800">
           <h2 className="text-xl font-bold text-white tracking-wide">

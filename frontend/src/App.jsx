@@ -1,4 +1,3 @@
-cat << 'EOF' > frontend/src/App.jsx
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
@@ -9,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import Students from './pages/Students';
 import Teachers from './pages/Teachers';
 import Attendance from './pages/Attendance';
+import Routines from './pages/Routines';
 import Exams from './pages/Exams';
 import Assignments from './pages/Assignments';
 import Fees from './pages/Fees';
@@ -52,6 +52,14 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER']}>
                 <Attendance />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/routines"
+            element={
+              <ProtectedRoute allowedRoles={['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT']}>
+                <Routines />
               </ProtectedRoute>
             }
           />
@@ -118,4 +126,3 @@ export default function App() {
     </AuthProvider>
   );
 }
-EOF

@@ -13,17 +13,8 @@ export default function Exams() {
   const [exams, setExams] = useState([]);
   const [classes, setClasses] = useState([]);
   const [students, setStudents] = useState([]);
+  const [routineList, setRoutineList] = useState([]);
   const [loading, setLoading] = useState(false);
-
-  // Saved Schedules Cache (অটোমেটিক ব্যাকগ্রাউন্ড শিডিউল রেজোলিউশনের জন্য)
-  const [savedSchedules, setSavedSchedules] = useState(() => {
-    try {
-      const local = localStorage.getItem("exam_schedules_cache");
-      return local ? JSON.parse(local) : [];
-    } catch {
-      return [];
-    }
-  });
 
   // 1. Create Exam Form
   const [examForm, setExamForm] = useState({
@@ -31,6 +22,16 @@ export default function Exams() {
     academic_year_id: 1,
     start_date: "",
     end_date: "",
+  });
+
+  // 1B. Class-wise Exam Routine Form (একেক ক্লাসের জন্য একেক তারিখ সেট করার জন্য)
+  const [routineForm, setRoutineForm] = useState({
+    exam_id: "",
+    class_id: "",
+    subject_id: "1",
+    exam_date: "",
+    full_marks: 100,
+    pass_marks: 33,
   });
 
   // 2. Marks Entry & Report Card Form
@@ -43,6 +44,10 @@ export default function Exams() {
     remarks: "Evaluated",
   });
 
+  // Routine Filter
+  const [routineExamId, setRoutineExamId] = useState("");
+  const [routineClassId, setRoutineClassId] = useState("");
+
   // Report Card State
   const [reportData, setReportData] = useState(null);
   const [selectedStudentInfo, setSelectedStudentInfo] = useState(null);
@@ -53,8 +58,10 @@ export default function Exams() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("exam_schedules_cache", JSON.stringify(savedSchedules));
-  }, [savedSchedules]);
+    if (routineExamId) {
+      fetchExamRoutine(routineExamId, routineClassId);
+    }
+  }, [routineExamId, routineClassId]);
 
   const fetchExams = async () => {
     setLoading(true);
@@ -62,8 +69,11 @@ export default function Exams() {
       const res = await axiosClient.get("/exams");
       const list = Array.isArray(res.data?.data) ? res.data.data : res.data || [];
       setExams(list);
-      if (list.length > 0 && !marksForm.exam_id) {
-        setMarksForm((prev) => ({ ...prev, exam_id: String(list[0].id) }));
+      if (list.length > 0) {
+        const defaultId = String(list[0].id);
+        setMarksForm((prev) => ({ ...prev, exam_id: prev.exam_id || defaultId }));
+        setRoutineForm((prev) => ({ ...prev, exam_id: prev.exam_id || defaultId }));
+        setRoutineExamId((prev) => prev || defaultId);
       }
     } catch (err) {
       console.error("Failed to fetch exams:", err);
@@ -76,9 +86,24 @@ export default function Exams() {
   const fetchClasses = async () => {
     try {
       const res = await axiosClient.get("/academic/classes");
-      setClasses(res.data?.data || []);
+      const list = res.data?.data || [];
+      setClasses(list);
+      if (list.length > 0) {
+        setRoutineClassId((prev) => prev || String(list[0].id));
+      }
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const fetchExamRoutine = async (examId, classId) => {
+    try {
+      const q = classId ? `?class_id=${classId}` : "";
+      const res = await axiosClient.get(`/exams/${examId}/schedules${q}`);
+      setRoutineList(res.data?.data || []);
+    } catch (err) {
+      console.error("Failed to fetch routine:", err);
+      setRoutineList([]);
     }
   };
 
@@ -88,6 +113,9 @@ export default function Exams() {
       ...prev,
       student_id: "",
     }));
+    if (classId) {
+      setRoutineClassId(classId);
+    }
 
     if (!classId) {
       setStudents([]);
@@ -103,7 +131,7 @@ export default function Exams() {
     }
   };
 
-  // Step 1: Create Exam
+  // Create Exam
   const handleCreateExam = async (e) => {
     e.preventDefault();
     try {
@@ -122,42 +150,34 @@ export default function Exams() {
     }
   };
 
-  // ব্যাকগ্রাউন্ডে অটোমেটিক Schedule ID খুঁজে বের করা বা তৈরি করা
-  const resolveOrEnsureScheduleId = async (examId, classId, subjectId) => {
-    const cached = savedSchedules.find(
-      (s) =>
-        Number(s.exam_id) === Number(examId) &&
-        Number(s.class_id) === Number(classId) &&
-        Number(s.subject_id) === Number(subjectId)
-    );
-    if (cached) return cached.id;
-
-    // ব্যাকএন্ড থেকে বিদ্যমান শিডিউল লিস্ট চেক করা
+  // Schedule Class-Specific Exam Date & Subject Routine
+  const handleScheduleRoutine = async (e) => {
+    e.preventDefault();
     try {
-      const existingRes = await axiosClient.get(`/exams/${examId}/schedules`);
-      const existingList = Array.isArray(existingRes.data?.data)
-        ? existingRes.data.data
-        : existingRes.data || [];
-      const matched = existingList.find(
-        (item) =>
-          Number(item.class_id) === Number(classId) &&
-          Number(item.subject_id) === Number(subjectId)
-      );
-      if (matched?.id) {
-        setSavedSchedules((prev) => [
-          {
-            id: matched.id,
-            exam_id: Number(examId),
-            class_id: Number(classId),
-            subject_id: Number(subjectId),
-          },
-          ...prev,
-        ]);
-        return matched.id;
-      }
-    } catch {
-      // বিদ্যমান শিডিউল না পাওয়া গেলে নিচে নতুন তৈরি হবে
+      await axiosClient.post("/exams/schedule", {
+        exam_id: Number(routineForm.exam_id),
+        class_id: Number(routineForm.class_id),
+        subject_id: Number(routineForm.subject_id),
+        exam_date: routineForm.exam_date,
+        full_marks: Number(routineForm.full_marks) || 100,
+        pass_marks: Number(routineForm.pass_marks) || 33,
+      });
+      alert("Class-specific exam routine date saved!");
+      fetchExamRoutine(routineExamId, routineClassId);
+    } catch (err) {
+      alert(err.response?.data?.message || "Failed to schedule routine");
     }
+  };
+
+  const resolveOrEnsureScheduleId = async (examId, classId, subjectId) => {
+    const existingRes = await axiosClient.get(
+      `/exams/${examId}/schedules?class_id=${classId}`
+    );
+    const existingList = existingRes.data?.data || [];
+    const matched = existingList.find(
+      (item) => Number(item.subject_id) === Number(subjectId)
+    );
+    if (matched?.id) return matched.id;
 
     const res = await axiosClient.post("/exams/schedule", {
       exam_id: Number(examId),
@@ -167,27 +187,13 @@ export default function Exams() {
       full_marks: 100,
       pass_marks: 33,
     });
-
-    const schedId = res.data?.data?.id || res.data?.id;
-    if (schedId) {
-      setSavedSchedules((prev) => [
-        {
-          id: schedId,
-          exam_id: Number(examId),
-          class_id: Number(classId),
-          subject_id: Number(subjectId),
-        },
-        ...prev,
-      ]);
-    }
-    return schedId;
+    return res.data?.data?.id || res.data?.id;
   };
 
-  // Step 2: Save or Update Marks
   const handleSubmitMarks = async (e) => {
     e.preventDefault();
     if (!marksForm.subject_id || marksForm.subject_id === "ALL") {
-      alert("Please select a specific Subject (not 'All Subjects') to save or update marks!");
+      alert("Please select a specific Subject to save or update marks!");
       return;
     }
     if (!marksForm.exam_id || !selectedClass || !marksForm.student_id) {
@@ -270,6 +276,15 @@ export default function Exams() {
     return "0.00";
   };
 
+  const formatDayName = (dateStr) => {
+    try {
+      const d = new Date(dateStr);
+      return d.toLocaleDateString("en-US", { weekday: "long" });
+    } catch {
+      return "";
+    }
+  };
+
   const selectedSubObj = SUBJECT_LIST.find(
     (s) => String(s.id) === String(marksForm.subject_id)
   );
@@ -293,14 +308,16 @@ export default function Exams() {
   return (
     <div className="p-8 bg-slate-50 min-h-screen">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-slate-800">Exams & Results</h1>
+        <h1 className="text-2xl font-bold text-slate-800">
+          Examinations, Class Routines & Results (2026)
+        </h1>
         <p className="text-sm text-slate-500">
-          Create examinations and select Class, Subject & Student to view or enter/update marks
+          Synced with Notice Board exams • Class-specific exam dates & routines • Complete student report cards
         </p>
       </div>
 
-      {/* ২-কলামের ক্লিন গ্রিড লেআউট */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+      {/* ৩-কলামের গ্রিড: 1. Create Exam | 2. Schedule Class Routine | 3. Marks Entry & Result */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         {/* CARD 1: Create New Exam */}
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
           <div>
@@ -308,41 +325,41 @@ export default function Exams() {
               <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
                 1
               </span>
-              <h2 className="text-base font-bold text-slate-800">Create New Exam</h2>
+              <h2 className="text-base font-bold text-slate-800">Create Exam Window</h2>
             </div>
 
-            <form id="create-exam-form" onSubmit={handleCreateExam} className="space-y-4">
+            <form id="create-exam-form" onSubmit={handleCreateExam} className="space-y-3">
               <div>
                 <label className="text-xs font-semibold text-slate-600">Exam Title</label>
                 <input
                   required
                   type="text"
-                  placeholder="e.g., Annual Exam 2026"
+                  placeholder="e.g., Special Model Test 2026"
                   value={examForm.title}
                   onChange={(e) => setExamForm({ ...examForm, title: e.target.value })}
-                  className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                  className="w-full border p-2 rounded-lg mt-1 text-sm"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">Start Date</label>
+                  <label className="text-xs font-semibold text-slate-600">Window Start</label>
                   <input
                     required
                     type="date"
                     value={examForm.start_date}
                     onChange={(e) => setExamForm({ ...examForm, start_date: e.target.value })}
-                    className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                    className="w-full border p-2 rounded-lg mt-1 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">End Date</label>
+                  <label className="text-xs font-semibold text-slate-600">Window End</label>
                   <input
                     required
                     type="date"
                     value={examForm.end_date}
                     onChange={(e) => setExamForm({ ...examForm, end_date: e.target.value })}
-                    className="w-full border p-2.5 rounded-lg mt-1 text-sm"
+                    className="w-full border p-2 rounded-lg mt-1 text-sm"
                   />
                 </div>
               </div>
@@ -358,36 +375,132 @@ export default function Exams() {
           </button>
         </div>
 
-        {/* CARD 2: Marks Entry & Report Card */}
+        {/* CARD 2: Class-Specific Exam Routine Setup */}
         <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-4">
-              <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">
+              <span className="w-6 h-6 rounded-full bg-amber-500 text-white text-xs font-bold flex items-center justify-center">
                 2
               </span>
-              <h2 className="text-base font-bold text-slate-800">Marks Entry & Result</h2>
+              <h2 className="text-base font-bold text-slate-800">
+                Set Class-wise Exam Routine
+              </h2>
             </div>
 
-            <form id="marks-form" onSubmit={handleSubmitMarks} className="space-y-3">
-              {/* Row 1: Exam & Class */}
+            <form id="routine-form" onSubmit={handleScheduleRoutine} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Exam</label>
                   <select
                     required
-                    value={marksForm.exam_id}
+                    value={routineForm.exam_id}
                     onChange={(e) =>
-                      setMarksForm({
-                        ...marksForm,
-                        exam_id: e.target.value,
-                      })
+                      setRoutineForm({ ...routineForm, exam_id: e.target.value })
                     }
                     className="w-full border p-2 rounded-lg mt-1 text-sm"
                   >
                     <option value="">Choose Exam</option>
                     {exams.map((ex) => (
                       <option key={ex.id} value={ex.id}>
-                        {ex.title || ex.name}
+                        {ex.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Class</label>
+                  <select
+                    required
+                    value={routineForm.class_id}
+                    onChange={(e) =>
+                      setRoutineForm({ ...routineForm, class_id: e.target.value })
+                    }
+                    className="w-full border p-2 rounded-lg mt-1 text-sm"
+                  >
+                    <option value="">Choose Class</option>
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Subject</label>
+                  <select
+                    required
+                    value={routineForm.subject_id}
+                    onChange={(e) =>
+                      setRoutineForm({ ...routineForm, subject_id: e.target.value })
+                    }
+                    className="w-full border p-2 rounded-lg mt-1 text-sm"
+                  >
+                    {SUBJECT_LIST.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">
+                    Class Exam Date *
+                  </label>
+                  <input
+                    required
+                    type="date"
+                    value={routineForm.exam_date}
+                    onChange={(e) =>
+                      setRoutineForm({ ...routineForm, exam_date: e.target.value })
+                    }
+                    className="w-full border p-2 rounded-lg mt-1 text-sm"
+                  />
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <button
+            type="submit"
+            form="routine-form"
+            className="w-full mt-5 bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
+          >
+            + Add Class Routine Date
+          </button>
+        </div>
+
+        {/* CARD 3: Marks Entry & Report Card */}
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center gap-2 mb-4">
+              <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">
+                3
+              </span>
+              <h2 className="text-base font-bold text-slate-800">Marks Entry & Result</h2>
+            </div>
+
+            <form id="marks-form" onSubmit={handleSubmitMarks} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-600">Exam</label>
+                  <select
+                    required
+                    value={marksForm.exam_id}
+                    onChange={(e) => {
+                      setMarksForm({ ...marksForm, exam_id: e.target.value });
+                      setRoutineExamId(e.target.value);
+                    }}
+                    className="w-full border p-2 rounded-lg mt-1 text-sm"
+                  >
+                    <option value="">Choose Exam</option>
+                    {exams.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.title}
                       </option>
                     ))}
                   </select>
@@ -411,7 +524,6 @@ export default function Exams() {
                 </div>
               </div>
 
-              {/* Row 2: Subject & Student */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Subject</label>
@@ -462,13 +574,12 @@ export default function Exams() {
                 </div>
               </div>
 
-              {/* Row 3: Marks Obtained */}
               <div>
                 <label className="text-xs font-semibold text-slate-600">
                   Marks Obtained{" "}
                   {marksForm.subject_id === "ALL" && (
                     <span className="text-slate-400 font-normal">
-                      (Select a subject to enter/update marks)
+                      (Select a subject to edit marks)
                     </span>
                   )}
                 </label>
@@ -480,7 +591,7 @@ export default function Exams() {
                   max="100"
                   placeholder={
                     marksForm.subject_id === "ALL"
-                      ? "Showing All Subjects on View Report"
+                      ? "Click 'View Report Card' below"
                       : "e.g., 92"
                   }
                   value={marksForm.marks_obtained}
@@ -493,19 +604,19 @@ export default function Exams() {
             </form>
           </div>
 
-          <div className="flex gap-3 mt-5">
+          <div className="flex gap-2 mt-5">
             <button
               type="submit"
               form="marks-form"
               disabled={marksForm.subject_id === "ALL"}
-              className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
+              className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white px-3 py-2.5 rounded-lg text-xs font-semibold transition"
             >
-              Save / Update Marks
+              Save Marks
             </button>
             <button
               type="button"
               onClick={handleViewReport}
-              className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition"
+              className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2.5 rounded-lg text-xs font-semibold transition"
             >
               View Report Card
             </button>
@@ -635,18 +746,105 @@ export default function Exams() {
         </div>
       )}
 
-      {/* Exams List Table */}
+      {/* CLASS-WISE EXAM ROUTINE TABLE */}
+      <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mb-8">
+        <div className="p-4 bg-[#0F2A5E] text-white flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h2 className="font-bold text-base">
+              Class-Wise Examination Routine & Dates (2026)
+            </h2>
+            <p className="text-xs text-blue-200">
+              Each class has its own distinct exam schedule within the exam month
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <select
+              value={routineExamId}
+              onChange={(e) => setRoutineExamId(e.target.value)}
+              className="bg-white text-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold"
+            >
+              {exams.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.title}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={routineClassId}
+              onChange={(e) => setRoutineClassId(e.target.value)}
+              className="bg-white text-slate-800 px-3 py-1.5 rounded-lg text-xs font-bold"
+            >
+              <option value="">All Classes Routine</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 text-xs uppercase">
+                <th className="p-3.5">Class</th>
+                <th className="p-3.5">Exam Date</th>
+                <th className="p-3.5">Day</th>
+                <th className="p-3.5">Subject</th>
+                <th className="p-3.5 text-center">Time</th>
+                <th className="p-3.5 text-center">Full / Pass Marks</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {routineList.length === 0 ? (
+                <tr>
+                  <td colSpan="6" className="p-6 text-center text-slate-400">
+                    No routine scheduled for this selection.
+                  </td>
+                </tr>
+              ) : (
+                routineList.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50">
+                    <td className="p-3.5 font-bold text-indigo-700">{r.class_name}</td>
+                    <td className="p-3.5 font-mono font-bold text-slate-800">
+                      {r.exam_date}
+                    </td>
+                    <td className="p-3.5 text-slate-600">{formatDayName(r.exam_date)}</td>
+                    <td className="p-3.5 font-semibold text-slate-800">
+                      {r.subject_name}{" "}
+                      {r.subject_code && (
+                        <span className="text-xs text-slate-400">({r.subject_code})</span>
+                      )}
+                    </td>
+                    <td className="p-3.5 text-center text-xs text-slate-500">
+                      10:00 AM – 01:00 PM
+                    </td>
+                    <td className="p-3.5 text-center font-semibold text-slate-700">
+                      {r.full_marks} / {r.pass_marks}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Scheduled Examinations Summary Table */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="p-4 bg-slate-100 border-b border-slate-200 font-bold text-slate-700 text-sm">
-          Scheduled Examinations ({exams.length})
+          Annual Examination Windows ({exams.length})
         </div>
         <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-slate-500">
               <th className="p-4">ID</th>
               <th className="p-4">Exam Title</th>
-              <th className="p-4">Start Date</th>
-              <th className="p-4">End Date</th>
+              <th className="p-4">Exam Window Start</th>
+              <th className="p-4">Exam Window End</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
