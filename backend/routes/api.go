@@ -453,6 +453,11 @@ func SetupRoutes(
 				attendance.GET("/analytics", func(c *gin.Context) {
 					classID := c.Query("class_id")
 					sectionID := c.Query("section_id")
+					year := c.Query("year")
+					if year == "" {
+						year = time.Now().Format("2006")
+					}
+					yearPattern := year + "-%"
 
 					type MonthlyStat struct {
 						Month        string  `json:"month"`
@@ -473,7 +478,7 @@ func SetupRoutes(
 							COUNT(*) AS total_records,
 							COALESCE(ROUND(COUNT(*) FILTER (WHERE status = 'PRESENT') * 100.0 / NULLIF(COUNT(*), 0), 1), 0) AS percentage
 						`).
-						Where("deleted_at IS NULL AND date LIKE '2026-%'")
+						Where("deleted_at IS NULL AND date LIKE ?", yearPattern)
 
 					if classID != "" {
 						q = q.Where("class_id = ?", classID)
@@ -505,7 +510,7 @@ func SetupRoutes(
 							COALESCE(ROUND(COUNT(*) FILTER (WHERE a.status = 'PRESENT') * 100.0 / NULLIF(COUNT(*), 0), 1), 0) AS percentage
 						`).
 						Joins("JOIN classes c ON c.id = a.class_id").
-						Where("a.deleted_at IS NULL AND a.date LIKE '2026-%'").
+						Where("a.deleted_at IS NULL AND a.date LIKE ?", yearPattern).
 						Group("c.id, c.name").
 						Order("c.id ASC").
 						Scan(&classStats)
